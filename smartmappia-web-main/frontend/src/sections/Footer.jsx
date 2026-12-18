@@ -105,7 +105,20 @@ const Footer = () => {
           ))}
         </div>
 
-        <div className="flex gap-2 mt-5">
+        <div className="flex flex-wrap items-center gap-2 mt-5">
+          <a
+            href="/downloads/smartmappia-android.apk"
+            download="SmartMappia-Android.apk"
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-brand-orange hover:bg-brand-orange/90 text-white text-xs font-black shadow-md shadow-brand-orange/25 transition-colors"
+          >
+            <svg className="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M3.18 23.76c.3.17.65.19.97.07l12.93-7.47-2.79-2.79-11.11 10.19zM.5 1.77C.18 2.1 0 2.6 0 3.24v17.52c0 .64.18 1.14.51 1.47l.08.07 9.81-9.81v-.23L.58 1.7l-.08.07zM20.65 10.24L17.47 8.4l-3.07 3.07 3.07 3.07 3.19-1.85c.91-.53.91-1.39 0-1.92l-.01-.53zM3.18.24L16.11 7.71l-2.79 2.79L2.21.31C2.53.19 2.88.21 3.18.24z" />
+            </svg>
+            Download Android APK
+          </a>
+        </div>
+
+        <div className="flex gap-2 mt-4">
           {socialLinks.map(({ label, path, href }) => (
             <a
               key={label}
@@ -173,9 +186,9 @@ const Footer = () => {
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={notifyUnderDevelopment}
+            <a
+              href="/downloads/smartmappia-android.apk"
+              download="SmartMappia-Android.apk"
               className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl border border-white/12 bg-white/5 hover:bg-white/10 hover:border-brand-orange/40 transition-all duration-300 group cursor-pointer"
             >
               <svg
@@ -186,10 +199,10 @@ const Footer = () => {
                 <path d="M3.18 23.76c.3.17.65.19.97.07l12.93-7.47-2.79-2.79-11.11 10.19zM.5 1.77C.18 2.1 0 2.6 0 3.24v17.52c0 .64.18 1.14.51 1.47l.08.07 9.81-9.81v-.23L.58 1.7l-.08.07zM20.65 10.24L17.47 8.4l-3.07 3.07 3.07 3.07 3.19-1.85c.91-.53.91-1.39 0-1.92l-.01-.53zM3.18.24L16.11 7.71l-2.79 2.79L2.21.31C2.53.19 2.88.21 3.18.24z" />
               </svg>
               <div className="flex flex-col leading-none">
-                <span className="text-[10px] text-white/45">Get it on</span>
-                <span className="text-xs font-semibold mt-0.5 text-white">Google Play</span>
+                <span className="text-[10px] text-white/45">Download direct</span>
+                <span className="text-xs font-semibold mt-0.5 text-white">Android APK</span>
               </div>
-            </button>
+            </a>
           </div>
         </div>
       </div>

@@ -13,6 +13,7 @@ import {
   UserCircle,
   ShoppingCart,
   Smartphone,
+  Download,
 } from "lucide-react";
 import { useAuth } from "../portal/lib/AuthProvider";
 import { roleHome } from "../portal/lib/constants";
@@ -387,17 +388,28 @@ const Navbar = () => {
                 className="p-6 space-y-2.5"
               >
                 {!isNativeApp() && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOpen(false);
-                      setAndroidPreview(!isAndroidPreview());
-                    }}
-                    className="flex items-center justify-center gap-2 w-full font-bold py-2.5 rounded-2xl text-xs text-brand-dark bg-brand-warm border border-brand-orange/25 hover:border-brand-orange cursor-pointer transition-colors"
-                  >
-                    <Smartphone className="w-4 h-4 text-brand-orange" />
-                    {isAndroidPreview() ? "Switch to Web View" : "Android App View"}
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false);
+                        setAndroidPreview(!isAndroidPreview());
+                      }}
+                      className="flex items-center justify-center gap-1.5 w-full font-bold py-2.5 px-2 rounded-2xl text-[11px] text-brand-dark bg-brand-warm border border-brand-orange/25 hover:border-brand-orange cursor-pointer transition-colors"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-brand-orange shrink-0" />
+                      {isAndroidPreview() ? "Web View" : "Android View"}
+                    </button>
+                    <a
+                      href="/downloads/smartmappia-android.apk"
+                      download="SmartMappia-Android.apk"
+                      onClick={() => setIsOpen(false)}
+                      className="flex items-center justify-center gap-1.5 w-full font-bold py-2.5 px-2 rounded-2xl text-[11px] text-white bg-brand-dark hover:bg-brand-black transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5 text-brand-orange shrink-0" />
+                      Get APK
+                    </a>
+                  </div>
                 )}
                 <AuthActions mobile onNavigate={() => setIsOpen(false)} />
               </motion.div>
