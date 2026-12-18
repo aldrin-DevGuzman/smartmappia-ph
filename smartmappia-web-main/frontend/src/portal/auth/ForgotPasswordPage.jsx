@@ -17,7 +17,7 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Mail, ArrowLeft, ArrowRight } from 'lucide-react';
-import { Capacitor } from '@capacitor/core';
+import { isMobileAppView } from '../lib/platformView';
 import { api } from '../lib/api';
 import { Field, btnPrimary, Spinner } from '../components/ui';
 import MobileForgotPasswordScreen from './mobile/screens/ForgotPasswordScreen';
@@ -61,7 +61,7 @@ export default function ForgotPasswordPage() {
     }
   }
 
-  if (Capacitor.isNativePlatform()) {
+  if (isMobileAppView()) {
     if (sent) {
       return (
         <MobileSentConfirmation email={email} onGoToLogin={() => navigate('/login')} />
@@ -161,7 +161,7 @@ function MobileSentConfirmation({ email, onGoToLogin }) {
             If an account exists for <strong>{email}</strong>, we have sent a link to reset your
             password. The link is single-use and expires in one hour.
           </p>
-          <button type="button" className="auth-button" onClick={onGoToLogin}>
+          <button type="button" className="auth-button auth-button--primary" onClick={onGoToLogin}>
             Back to sign in
           </button>
         </div>

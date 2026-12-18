@@ -12,9 +12,11 @@ import {
   LayoutDashboard,
   UserCircle,
   ShoppingCart,
+  Smartphone,
 } from "lucide-react";
 import { useAuth } from "../portal/lib/AuthProvider";
 import { roleHome } from "../portal/lib/constants";
+import { isNativeApp, isAndroidPreview, setAndroidPreview } from "../portal/lib/platformView";
 import { UserMenu } from "../portal/components/ui";
 import useScrollToHash from "../hooks/useScrollToHash";
 
@@ -216,8 +218,8 @@ const Navbar = () => {
             : "0 2px 4px rgba(0,0,0,0.04)",
         }}
         transition={{ duration: 0.3, ease: "easeOut" }}
-        className="w-full h-20 border-b border-brand-border
-                   px-6 md:px-20 flex items-center justify-between
+        className="w-full min-h-20 pt-[env(safe-area-inset-top,0px)] border-b border-brand-border
+                   px-4 sm:px-6 md:px-20 flex items-center justify-between
                    fixed top-0 left-0 z-50"
       >
         <Link to="/" className="flex items-center gap-2.5 shrink-0" aria-label="Smart Mappia home">
@@ -382,8 +384,21 @@ const Navbar = () => {
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.38 }}
-                className="p-6"
+                className="p-6 space-y-2.5"
               >
+                {!isNativeApp() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      setAndroidPreview(!isAndroidPreview());
+                    }}
+                    className="flex items-center justify-center gap-2 w-full font-bold py-2.5 rounded-2xl text-xs text-brand-dark bg-brand-warm border border-brand-orange/25 hover:border-brand-orange cursor-pointer transition-colors"
+                  >
+                    <Smartphone className="w-4 h-4 text-brand-orange" />
+                    {isAndroidPreview() ? "Switch to Web View" : "Android App View"}
+                  </button>
+                )}
                 <AuthActions mobile onNavigate={() => setIsOpen(false)} />
               </motion.div>
             </motion.div>

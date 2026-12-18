@@ -49,10 +49,11 @@ import { installAlertUnlock } from './portal/lib/alertSound.js'
 
 import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router-dom'
-import { Capacitor } from '@capacitor/core'
 import { useAuth } from './portal/lib/AuthProvider.jsx'
 import { roleHome } from './portal/lib/constants.js'
+import { isMobileAppView } from './portal/lib/platformView.js'
 import MobileSplashScreen from './portal/auth/mobile/screens/SplashScreen.jsx'
+import NotFoundPage from './pages/NotFoundPage.jsx'
 
 if (import.meta.env.PROD) {
   registerServiceWorker().catch(() => {
@@ -86,7 +87,7 @@ createRoot(document.getElementById('root')).render(
       <AuthProvider>
         <ViewModeProvider>
           <Routes>
-            <Route path="/" element={Capacitor.isNativePlatform() ? <RootRedirect /> : <App />} />
+            <Route path="/" element={isMobileAppView() ? <RootRedirect /> : <App />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/signup" element={<SignupPage />} />
             {/* Public on purpose: someone who cannot sign in is exactly who
@@ -152,6 +153,8 @@ createRoot(document.getElementById('root')).render(
             <Route path="/shop/checkout" element={<RequireAuth><ShopCheckoutPage /></RequireAuth>} />
             <Route path="/shop/orders" element={<RequireAuth><ShopOrdersPage /></RequireAuth>} />
             <Route path="/shop/track/:code" element={<RequireAuth><ShopTrackPage /></RequireAuth>} />
+
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
           <PushNotificationPrompt />
         </ViewModeProvider>

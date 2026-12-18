@@ -1,3 +1,5 @@
+import '../auth.css';
+
 export default function MobileSplashScreen() {
   return (
     <div className="splash-screen">

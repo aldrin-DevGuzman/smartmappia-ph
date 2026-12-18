@@ -10,10 +10,11 @@ import SponsoredReel from "./sections/SponsoredReel";
 import FAQ from "./sections/FAQ";
 import Footer from "./sections/Footer";
 import PopularNearYou from "./sections/PopularNearYou";
+import MobileBottomNav from "./portal/components/MobileBottomNav";
 
 function App() {
   return (
-    <div className="min-h-screen bg-brand-light text-brand-dark pt-20">
+    <div className="min-h-dvh bg-brand-light text-brand-dark pt-[calc(5rem+env(safe-area-inset-top,0px))] pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] md:pb-0 overflow-x-clip">
       <Navbar />
 
       <main>
@@ -30,6 +31,8 @@ function App() {
         </div>
         <Footer />
       </main>
+
+      <MobileBottomNav />
     </div>
   );
 }

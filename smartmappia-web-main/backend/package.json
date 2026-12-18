@@ -29,6 +29,7 @@
     "reset:orders": "node scripts/reset-orders.js",
     "delete:account": "node scripts/delete-account.js",
     "seed:demo": "node scripts/demo/seed-demo.js",
+    "seed:local": "node scripts/demo/seed-local-complete.js",
     "seed:pay": "node scripts/demo/seed-pay.js",
     "seed:request": "node scripts/demo/seed-request.js",
     "sim:driver": "node scripts/demo/simulate-driver.js",

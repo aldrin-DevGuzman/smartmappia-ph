@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { CheckCircle2, AlertTriangle, ArrowLeft } from 'lucide-react';
-import { Capacitor } from '@capacitor/core';
+import { isMobileAppView } from '../lib/platformView';
 import { api } from '../lib/api';
 import { getPasswordValidationError } from '../lib/passwordValidation';
 import { btnPrimary, Spinner, Field } from '../components/ui';
@@ -75,7 +75,7 @@ export default function ResetPasswordPage() {
   }
 
   // --- native -----------------------------------------------------------
-  if (Capacitor.isNativePlatform()) {
+  if (isMobileAppView()) {
     if (phase === 'ready') {
       return (
         <MobileNewPasswordScreen

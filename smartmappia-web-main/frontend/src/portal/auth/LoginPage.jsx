@@ -10,7 +10,7 @@ import { useAuth } from '../lib/AuthProvider';
 import { roleHome } from '../lib/constants';
 import { Field, btnPrimary, Spinner } from '../components/ui';
 
-import { Capacitor } from '@capacitor/core';
+import { isMobileAppView } from '../lib/platformView';
 import MobileLoginScreen from './mobile/screens/LoginScreen';
 import PasswordInput from '../components/PasswordInput';
 import { getAuthErrorMessage } from './mobile/authErrorMessages';
@@ -71,7 +71,7 @@ export default function LoginPage() {
     password: getRequiredError(password, 'Password'),
   };
   if (!isClean(invalid)) {
-    if (Capacitor.isNativePlatform()) setMobileFieldErrors(invalid);
+    if (isMobileAppView()) setMobileFieldErrors(invalid);
     else setFieldErrors(invalid);
     return;
   }
@@ -81,7 +81,7 @@ export default function LoginPage() {
     await signIn(email.trim(), password);
     // The effect above redirects once the role is known.
   } catch (err) {
-    if (Capacitor.isNativePlatform()) {
+    if (isMobileAppView()) {
       const { field, text } = getAuthErrorMessage(err);
       if (field === 'banner') {
         setMobileBannerError(text);
@@ -95,7 +95,7 @@ export default function LoginPage() {
   }
 }
 
-if (Capacitor.isNativePlatform()) {
+if (isMobileAppView()) {
   return (
     <MobileLoginScreen
         email={email} setEmail={setEmail}
