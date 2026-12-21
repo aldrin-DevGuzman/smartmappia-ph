@@ -24,7 +24,13 @@ const foodRoutes = require('./routes/food');
 const shopRoutes = require('./routes/shop');
 const merchantShopRoutes = require('./routes/merchantShop');
 const locationRoutes = require('./routes/locations');
+const paymentRoutes = require('./routes/payments');
+const paymentMethodRoutes = require('./routes/paymentMethods');
+const fileRoutes = require('./routes/files');
+const eventRoutes = require('./routes/events');
 const { config } = require('./lib/config');
+const { requestContext } = require('./lib/requestContext');
+const { reportFatal } = require('./lib/errorLog');
 
 const app = express();
 
@@ -70,6 +76,11 @@ app.use(
   })
 );
 
+// Per-request context that lib/errorLog.js reads when it captures a
+// console.error. Before the rate limiters and the body parser so a 429 or a
+// malformed-JSON rejection is attributable too.
+app.use(requestContext);
+
 // Parse JSON bodies with an explicit size cap so an oversized payload can't be
 // used to exhaust memory before validation ever runs.
 app.use(express.json({ limit: '100kb' }));
@@ -79,14 +90,43 @@ app.use(express.json({ limit: '100kb' }));
 // The general cap is 240/min because map-heavy screens (live tracking + the
 // location picker) legitimately make many small read calls per minute; the
 // sensitive endpoints keep their own tighter per-route limiters.
-const generalLimiter = rateLimit({ windowMs: 60 * 1000, max: 240, standardHeaders: true, legacyHeaders: false });
-const authLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false });
+const generalLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 240,
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Gateway webhooks are exempt. Tap retries six times with backoff on any
+  // non-2xx, so 429-ing it converts a burst into a redelivery storm — and a
+  // dropped webhook means an order the customer paid for is never confirmed.
+  // The webhook has its own limiter plus a signature check.
+  //
+  // Match the PATH exactly, not originalUrl with a substring test:
+  // originalUrl carries the query string, so `?x=/webhooks/` on ANY endpoint
+  // used to skip this limiter entirely. req.path is the remainder after the
+  // '/api/' mount point, hence no /api prefix here.
+  skip: (req) =>
+    req.path === '/payments/webhooks/tap' || req.path.startsWith('/files/public/'),
+  // JSON, not the library default plain text. api.js reads `.error` off the
+  // parsed body; a text/plain body makes res.json() throw, and the client
+  // falls back to 'Request failed (429)' -- the exact meaningless string
+  // that once had our own limiter mistaken for a provider outage.
+  message: { error: 'Too many requests. Please slow down and try again in a minute.' },
+});
+const authLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many sign-in attempts. Please wait a minute and try again.' },
+});
 app.use('/api/', generalLimiter);
 app.use('/api/auth', authLimiter);
 
 // --- Routes ---
 app.use('/api/health', healthRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/files', fileRoutes);
+app.use('/api/events', eventRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/tracking', trackingRoutes);
 app.use('/api/admin', adminRoutes);
@@ -110,6 +150,27 @@ if (config.shop.enabled) {
   app.use('/api/merchant/shop', shopClosed);
 }
 app.use('/api/merchant', merchantRoutes);
+// --- Card payments (Tap), gated on the gateway secret ---
+//
+// Same posture as the shop gate above: with no key configured there is
+// nothing to charge, nothing to list and nothing to revoke, so 503 is the
+// truthful answer. An empty array from /payment-methods would read as "you
+// have no saved cards", which is a different and wrong statement.
+//
+// /api/payment-methods and /api/payments do not collide — Express matches
+// whole path segments, so the former is not "under" the latter and the
+// mount order between them does not matter. (Unlike /api/merchant/shop
+// before /api/merchant above, which genuinely does.)
+if (config.tap.secretKey) {
+  app.use('/api/payments', paymentRoutes);
+  app.use('/api/payment-methods', paymentMethodRoutes);
+  console.log('Card payments (Tap) ENABLED.');
+} else {
+  const cardsClosed = (req, res) =>
+    res.status(503).json({ error: 'Card payment is not available yet.' });
+  app.use('/api/payments', cardsClosed);
+  app.use('/api/payment-methods', cardsClosed);
+}
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/route', routeRoutes);
 app.use('/api/food', foodRoutes);
@@ -126,11 +187,15 @@ app.use((req, res) => {
 });
 
 // Central error handler — log the detail server-side, never leak stack traces
-// or raw DB/internal errors to the client.
+// or raw DB/internal errors to the client. A backstop, not the main capture
+// path: every controller catches its own errors and responds directly (there
+// is no next(err) anywhere in the app), so little reaches here. reportFatal
+// rather than the console interception because only here is the status known.
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  console.error('Unhandled error:', err);
-  res.status(err.status || 500).json({ error: 'Unexpected server error' });
+  const status = err.status || 500;
+  reportFatal('unhandledExpressError', err, { statusCode: status });
+  res.status(status).json({ error: 'Unexpected server error' });
 });
 
 module.exports = app;

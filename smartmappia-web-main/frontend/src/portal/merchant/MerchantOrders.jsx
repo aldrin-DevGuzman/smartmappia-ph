@@ -11,11 +11,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, X, ChevronRight, ClipboardList, Bike, Download } from 'lucide-react';
 import { api } from '../lib/api';
-import { useBroadcast } from '../lib/useBroadcast';
-import { realtimeEnabled } from '../lib/supabaseClient';
 import { fmtSAR, foodStatusMeta, foodPaymentMeta } from '../lib/constants';
 import { downloadFoodInvoice } from '../lib/invoice';
+import { promptCancelReason } from '../lib/notify';
+import { acknowledgeUrgentAlert } from '../lib/alertSound';
 import { Card, Badge, Spinner, btnPrimary, btnGhost } from '../components/ui';
+
+// Statuses the restaurant may still withdraw from. Mirrors
+// MERCHANT_CANCELLABLE in backend/controllers/merchantOrdersController.js —
+// the server is the enforcement, this only decides whether to draw the
+// button rather than let the merchant discover a 409.
+const MERCHANT_CANCELLABLE = ['accepted', 'preparing', 'ready'];
 
 // downloadFoodInvoice() expects the snake_case shape used elsewhere in this
 // codebase for orders/bookings; the merchant list API returns camelCase —
@@ -33,6 +39,8 @@ function toInvoiceOrder(o) {
     payment_status: o.paymentStatus,
     payment_method: o.paymentMethod,
     delivery_address: o.deliveryAddress,
+    delivery_street: o.deliveryStreet,
+    delivery_building: o.deliveryBuilding,
   };
 }
 
@@ -43,7 +51,7 @@ const NEXT_STATUS = {
   preparing: { status: 'ready', label: 'Mark ready for pickup' },
 };
 
-export default function MerchantOrders({ merchant }) {
+export default function MerchantOrders({ merchant, ping }) {
   const [orders, setOrders] = useState(null);
   const [filter, setFilter] = useState('action');
   const [busyCode, setBusyCode] = useState(null);
@@ -57,16 +65,29 @@ export default function MerchantOrders({ merchant }) {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
-  useBroadcast(
-    `merchant-${merchant?.id}`,
-    { new_order: () => load(), order_update: () => load(), payment_update: () => load() },
-    realtimeEnabled && !!merchant?.id
-  );
+  // `ping` is bumped by MerchantDashboard, which owns the broadcast
+  // subscription. It has to live up there: this component is mounted only
+  // while the Orders TAB is open, and the dashboard opens on Overview — so a
+  // subscription here meant the merchant heard nothing on the screen they
+  // actually sit on.
+  useEffect(() => { load(); }, [load, ping]);
+
+  // Stop the repeating new-order alert for anything no longer waiting on the
+  // merchant, including orders an admin accepted on their behalf from the
+  // Food tab. Without this the device keeps ringing for handled work.
+  useEffect(() => {
+    if (!orders) return;
+    orders
+      .filter((o) => o.status !== 'pending')
+      .forEach((o) => acknowledgeUrgentAlert(o.orderCode));
+  }, [orders]);
 
   async function run(code, fn) {
     setBusyCode(code);
     setError(null);
+    // Acting on an order IS the acknowledgement — do not make a merchant who
+    // just accepted it also dismiss a banner, and do not wait on the reload.
+    acknowledgeUrgentAlert(code);
     try {
       await fn();
       await load();
@@ -93,7 +114,7 @@ export default function MerchantOrders({ merchant }) {
         </div>
       )}
 
-      <div className="flex gap-2 flex-wrap">
+      <div className="flex gap-2 flex-wrap items-center">
         {[
           { id: 'action', label: 'Needs action' },
           { id: 'live', label: 'Live' },
@@ -178,6 +199,23 @@ export default function MerchantOrders({ merchant }) {
                   onClick={() => run(o.orderCode, () => api.merchantOrderStatus(o.orderCode, next.status))}
                   className={btnGhost + ' !py-2 !px-3.5 !text-xs'}>
                   {next.label} <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {/* Withdraw an order already accepted. Stops at 'ready' — once
+                  a rider is carrying the food it is support's call, which is
+                  the same boundary the status ladder stops at. */}
+              {MERCHANT_CANCELLABLE.includes(o.status) && (
+                <button type="button" disabled={busy}
+                  onClick={async () => {
+                    const reason = await promptCancelReason({
+                      orderCode: o.orderCode,
+                      refundWarning: o.paymentStatus === 'paid',
+                    });
+                    if (!reason) return;
+                    run(o.orderCode, () => api.merchantCancelOrder(o.orderCode, reason));
+                  }}
+                  className={btnGhost + ' !py-2 !px-3.5 !text-xs !text-red-600 !border-red-200'}>
+                  <X className="w-3.5 h-3.5" /> Cancel order
                 </button>
               )}
               {o.status !== 'pending' && o.status !== 'rejected' && (

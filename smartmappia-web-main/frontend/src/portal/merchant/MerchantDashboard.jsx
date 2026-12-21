@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import CategoryFilter from './CategoryFilter';
 import {
   Edit3,
   Plus,
@@ -18,9 +19,12 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { useBroadcast } from '../lib/useBroadcast';
+import { realtimeEnabled } from '../lib/gatewayClient';
+import { startUrgentAlert, acknowledgeUrgentAlert, playAlert } from '../lib/alertSound';
 import { foodStatusMeta, fmtSAR } from '../lib/constants';
 import { confirmAction, notifySuccess } from '../lib/notify';
-import { uploadProofFile } from '../lib/supabaseClient';
+import { uploadProofFile } from '../lib/gatewayClient';
 import {
   LOGO_ACCEPT,
   LOGO_FORMATS_HINT,
@@ -30,8 +34,10 @@ import {
   validateMenuImageFile,
 } from '../lib/uploadFiles';
 import { Badge, Field, Spinner, btnGhost, btnPrimary, inputClass } from '../components/ui';
+import StoreHoursEditor from '../components/StoreHoursEditor';
 import LocationPicker from '../components/LocationPicker';
 import MerchantLayout from './MerchantLayout';
+import NewOrderAlertBar from '../components/NewOrderAlertBar';
 import MerchantOrders from './MerchantOrders';
 
 const FOOD_MARGIN_MEAL = 5;
@@ -43,6 +49,8 @@ const emptyBusiness = {
   description: '',
   logo_url: '',
   address: '',
+  street: '',
+  building_number: '',
   lat: '',
   lng: '',
 };
@@ -139,6 +147,8 @@ function toBusinessForm(merchant) {
     description: merchant?.description || '',
     logo_url: merchant?.logoUrl || '',
     address: merchant?.address || '',
+    street: merchant?.street || '',
+    building_number: merchant?.buildingNumber || '',
     lat: merchant?.lat ?? '',
     lng: merchant?.lng ?? '',
   };
@@ -151,6 +161,8 @@ function businessPayload(form) {
     description: form.description.trim() || null,
     logo_url: form.logo_url.trim() || null,
     address: form.address.trim() || null,
+    street: form.street.trim() || null,
+    building_number: form.building_number.trim() || null,
     lat: form.lat === '' ? null : Number(form.lat),
     lng: form.lng === '' ? null : Number(form.lng),
   };
@@ -312,6 +324,18 @@ function MenuTab({
   const itemImageInputRef = useRef(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageError, setImageError] = useState(null);
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const categoryOptions = categories.map((category) => ({
+    value: category.id,
+    label: category.name,
+    count: items.filter((item) => item.category_id === category.id).length,
+  })).filter((category) => category.count > 0);
+  const uncategorizedCount = items.filter((item) => !item.category_id || !categories.some((category) => category.id === item.category_id)).length;
+  if (uncategorizedCount) categoryOptions.push({ value: 'uncategorized', label: 'Uncategorized', count: uncategorizedCount });
+  const visibleItems = selectedCategory === 'all' ? items : items.filter((item) =>
+    selectedCategory === 'uncategorized'
+      ? !item.category_id || !categories.some((category) => category.id === item.category_id)
+      : item.category_id === selectedCategory);
 
   function openNew() {
     setEditingItemId(null);
@@ -344,7 +368,7 @@ function MenuTab({
         mime_type: check.mimeType,
       });
       if (file.size > signed.maxBytes) {
-        throw new Error('Image must be 2 MB or smaller.');
+        throw new Error(`Image must be ${Math.floor(signed.maxBytes / 1024 / 1024)} MB or smaller.`);
       }
       await uploadProofFile(signed.bucket, signed.path, signed.token, file);
       const data = await api.merchantMenuItemImageConfirm({
@@ -490,8 +514,12 @@ function MenuTab({
           </div>
         )}
 
+        {items.length > 0 && <CategoryFilter options={categoryOptions} selected={selectedCategory} onChange={setSelectedCategory} total={items.length} visible={visibleItems.length} />}
+
         {items.length === 0 ? (
           <EmptyState icon={UtensilsCrossed} title="No menu items yet" message="Add your first dish so customers can start ordering." />
+        ) : visibleItems.length === 0 ? (
+          <p className="py-8 text-center text-sm text-brand-grey">No menu items in this category.</p>
         ) : (
           <div className="overflow-x-auto -mx-1 px-1">
             <table className="w-full min-w-[640px] text-left">
@@ -505,16 +533,24 @@ function MenuTab({
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => {
+                {visibleItems.map((item) => {
                   const category = categories.find((c) => c.id === item.category_id);
                   return (
                     <tr key={item.id} className="border-b border-brand-border/70 last:border-0 hover:bg-brand-surface/60">
                       <td className="py-4 pr-4">
+                        <div className="flex items-center gap-3">
+                        {item.image_url && <img src={item.image_url} alt={item.name} loading="lazy" className="h-14 w-14 shrink-0 rounded-lg object-contain border border-brand-border" />}
+                        <div>
                         <div className="font-bold text-brand-black">{item.name}</div>
                         {item.description && <div className="text-xs text-brand-grey mt-0.5 line-clamp-1">{item.description}</div>}
+                        </div>
+                        </div>
                       </td>
                       <td className="py-4 pr-4 text-sm text-brand-grey">{category?.name || '—'}</td>
-                      <td className="py-4 pr-4 text-sm font-bold text-brand-dark tabular-nums">{fmtSAR(item.price)}</td>
+                      <td className="py-4 pr-4 text-sm font-bold text-brand-dark tabular-nums">
+                        {fmtSAR(item.price)}
+                        {item.size_options?.filter(size => size.enabled !== false).map(size => <div key={size.id} className="text-xs font-normal">{size.label}: {fmtSAR(size.price)}</div>)}
+                      </td>
                       <td className="py-4 pr-4">
                         <Badge tone={item.is_available ? 'green' : 'grey'}>{item.is_available ? 'Available' : 'Hidden'}</Badge>
                       </td>
@@ -783,10 +819,14 @@ function BusinessTab({ merchant, businessForm, setBusinessForm, setMerchant, sav
                   ? { lat: Number(businessForm.lat), lng: Number(businessForm.lng) }
                   : null
               }
-              onChange={({ address: nextAddress, coords: nextCoords }) =>
+              street={businessForm.street}
+              buildingNumber={businessForm.building_number}
+              onChange={({ address: nextAddress, coords: nextCoords, street: nextStreet, buildingNumber: nextBuilding }) =>
                 setBusinessForm((f) => ({
                   ...f,
                   address: nextAddress,
+                  street: nextStreet || '',
+                  building_number: nextBuilding || '',
                   lat: nextCoords?.lat ?? '',
                   lng: nextCoords?.lng ?? '',
                 }))
@@ -862,15 +902,23 @@ export default function MerchantDashboard() {
   const [editingItemId, setEditingItemId] = useState(null);
   const [showItemForm, setShowItemForm] = useState(false);
   const [error, setError] = useState(null);
+  // Bumped on every order event so the Orders tab refetches. The SUBSCRIPTION
+  // has to live here rather than in MerchantOrders: that component is mounted
+  // only while the Orders tab is open, and this dashboard opens on Overview,
+  // so a restaurant sitting on the default screen heard nothing at all.
+  const [orderPing, setOrderPing] = useState(0);
 
   const activeCategories = useMemo(
     () => categories.filter((c) => c.is_active !== false),
     [categories]
   );
 
-  async function load() {
+  // `silent` skips the full-page spinner. Callers that pass an event object
+  // (onSaved={load} and friends) destructure to the default, which is the
+  // loud behaviour they already had.
+  async function load({ silent = false } = {}) {
     setError(null);
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const [menuData, analyticsData] = await Promise.all([api.merchantMenu(), api.merchantAnalytics()]);
       setMerchant(menuData.merchant);
@@ -889,6 +937,61 @@ export default function MerchantDashboard() {
     const id = window.setTimeout(() => load(), 0);
     return () => window.clearTimeout(id);
   }, []);
+
+  const connected = useBroadcast(
+    `merchant-${merchant?.id}`,
+    {
+      // Sound FIRST, then refresh: the alert is the point of this handler on a
+      // busy counter and must not wait on a network round trip. This one keeps
+      // ringing until somebody acknowledges it — a single burst was missable
+      // and the server-side chase is ten minutes behind.
+      new_order: (payload) => {
+        startUrgentAlert(payload?.orderCode);
+        setOrderPing((n) => n + 1);
+      },
+      // The "you still have not started this" chase. One burst is right here:
+      // the order is already accepted, so nobody is waiting on a first tap.
+      preparing_overdue: () => {
+        playAlert('order');
+        setOrderPing((n) => n + 1);
+      },
+      // Acknowledge HERE, not only in the orders tab. The tab is mounted just
+      // when it is open and the dashboard opens on Overview, so an admin
+      // accepting on the merchant's behalf left the chime repeating for two
+      // minutes over work already done. Every order_update emit carries
+      // orderCode, and any order_update means it is no longer waiting on us.
+      order_update: (payload) => {
+        acknowledgeUrgentAlert(payload?.orderCode);
+        setOrderPing((n) => n + 1);
+      },
+      payment_update: () => setOrderPing((n) => n + 1),
+      // Admin suspended/reactivated the restaurant, or moved its credit limit
+      // (adminFoodController emits this on all three). Nothing listened for it
+      // before and useBroadcast silently drops events with no handler, so a
+      // suspended merchant kept taking orders they could no longer fulfil
+      // until someone happened to reload. Refetch the merchant record itself,
+      // not just the order list.
+      // Silent: the loud path swaps the whole page for a spinner, which
+      // unmounts NewOrderAlertBar mid-alarm -- the Silence and View orders
+      // buttons vanish while the chime keeps going.
+      merchant_update: () => load({ silent: true }),
+    },
+    realtimeEnabled && !!merchant?.id
+  );
+
+  // Realtime is an ACCELERATOR here, not the transport. useBroadcast returns
+  // `connected` precisely so callers can fall back, and the customer tracking
+  // pages already do -- but these dashboards discarded it, so a merchant whose
+  // socket dropped (tablet asleep, Wi-Fi roam, captive portal, Realtime
+  // degraded) stopped receiving orders with a screen that still looked
+  // perfectly healthy. Silence is indistinguishable from "no orders", and the
+  // alarm only rings on events that arrive.
+  useEffect(() => {
+    if (connected) return undefined;
+    const t = setInterval(() => setOrderPing((n) => n + 1), 15000);
+    return () => clearInterval(t);
+  }, [connected]);
+
 
   async function saveBusiness(e) {
     e.preventDefault();
@@ -1010,6 +1113,17 @@ export default function MerchantDashboard() {
         </div>
       ) : (
         <div className="space-y-5 w-full">
+          <NewOrderAlertBar onOpenOrders={() => setActiveTab('orders')} />
+
+      {!connected && (
+            <div
+              role="status"
+              className="mb-4 flex items-center gap-2 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-bold"
+            >
+              Live updates are offline. Checking for new orders every 15 seconds.
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">
               {error}
@@ -1020,17 +1134,27 @@ export default function MerchantDashboard() {
             <OverviewTab merchant={merchant} analytics={analytics} categories={categories} items={items} />
           )}
 
-          {activeTab === 'orders' && <MerchantOrders merchant={merchant} />}
+          {activeTab === 'orders' && <MerchantOrders merchant={merchant} ping={orderPing} />}
 
           {activeTab === 'business' && (
-            <BusinessTab
-              merchant={merchant}
-              businessForm={businessForm}
-              setBusinessForm={setBusinessForm}
-              setMerchant={setMerchant}
-              saving={saving}
-              saveBusiness={saveBusiness}
-            />
+            <div className="space-y-4">
+              <BusinessTab
+                merchant={merchant}
+                businessForm={businessForm}
+                setBusinessForm={setBusinessForm}
+                setMerchant={setMerchant}
+                saving={saving}
+                saveBusiness={saveBusiness}
+              />
+              {/* Separate from the profile form on purpose: these write
+                  through their own endpoints, not the profile PATCH whose
+                  whitelist stops a merchant listing itself. */}
+              <StoreHoursEditor
+                load={() => api.merchantHours()}
+                save={(hours) => api.merchantSetHours(hours)}
+                setAccepting={(accepting) => api.merchantSetAccepting(accepting)}
+              />
+            </div>
           )}
 
           {activeTab === 'categories' && (

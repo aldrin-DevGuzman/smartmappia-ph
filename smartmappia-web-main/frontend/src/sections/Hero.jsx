@@ -1,14 +1,48 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { Link, useNavigate } from "react-router-dom";
 import PhoneMockup from "../components/PhoneMockup";
+import MarketplaceCategories from "./MarketplaceCategories";
+import MobileMarketplaceHome from "./MobileMarketplaceHome";
 
 const stats = [
-  { value: "500+", label: "Restaurants" },
+  { value: "500+", label: "Restaurants & stores" },
   { value: "15 min", label: "Avg. delivery" },
-  { value: "50k+", label: "Happy users" },
+  { value: "50k+", label: "Orders delivered" },
 ];
 
+// 2xl (1536px): phones and tablets — including iPad Pro landscape (~1366px) —
+// get the storefront. Laptops and desktops keep the marketing hero + phone mockup.
+function useDesktopUp() {
+  const [matches, setMatches] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 1536px)").matches : true
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1536px)");
+    const onChange = () => setMatches(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  return matches;
+}
+
 const Hero = () => {
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const desktop = useDesktopUp();
+
+  const submitSearch = (e) => {
+    e.preventDefault();
+    const q = query.trim();
+    navigate(q ? `/services/food?q=${encodeURIComponent(q)}` : "/services/food");
+  };
+
+  if (!desktop) {
+    return <MobileMarketplaceHome />;
+  }
+
   return (
     <section
       id="home"
@@ -33,7 +67,7 @@ const Hero = () => {
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.7, ease: "easeOut" }}
-          className="flex flex-col items-start gap-6 lg:gap-7 order-2 lg:order-1"
+          className="flex flex-col items-start gap-5 lg:gap-6 order-2 lg:order-1"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.9 }}
@@ -45,23 +79,26 @@ const Hero = () => {
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-orange opacity-60" />
               <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-orange" />
             </span>
-            Delivery in a Flash
+            Your marketplace, delivered
           </motion.div>
 
           <h1 className="text-4xl sm:text-5xl lg:text-6xl xl:text-7xl font-black tracking-tight text-brand-black leading-[1.05]">
-            Fast Delivery.{" "}
+            Shop food, groceries{" "}
             <span className="text-transparent bg-clip-text bg-linear-to-r from-brand-orange to-brand-red">
-              Easy Booking.
+              &amp; more
             </span>{" "}
-            Smart Rewards.
+            — delivered fast.
           </h1>
 
           <p className="text-brand-grey text-base md:text-lg leading-relaxed max-w-lg">
-            Order food, send packages, and book airport transfers, all in one
-            app with real-time tracking and exclusive rewards.
+            Browse restaurants and stores, add to cart, and track every order live.
+            Food, essentials, and airport rides — all in one app.
           </p>
 
-          <div className="w-full max-w-xl flex flex-col sm:flex-row gap-3 p-1.5 rounded-2xl bg-white border border-brand-border shadow-lg shadow-brand-orange/5">
+          <form
+            onSubmit={submitSearch}
+            className="w-full max-w-xl flex flex-col sm:flex-row gap-3 p-1.5 rounded-2xl bg-white border border-brand-border shadow-lg shadow-brand-orange/5 focus-within:ring-2 focus-within:ring-brand-dark/40 focus-within:border-brand-dark"
+          >
             <div className="flex items-center gap-3 px-4 flex-1 min-h-12">
               <svg
                 className="w-5 h-5 text-brand-grey shrink-0"
@@ -78,25 +115,39 @@ const Hero = () => {
               </svg>
               <input
                 type="text"
-                placeholder="Search restaurants, food, or services..."
-                className="w-full bg-transparent text-brand-dark placeholder-brand-grey/70 text-sm focus:outline-none"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search restaurants, stores, or products..."
+                aria-label="Search restaurants, stores, or products"
+                className="w-full bg-transparent text-brand-dark placeholder-brand-grey text-sm focus:outline-none"
               />
             </div>
-            <button className="bg-brand-orange hover:bg-brand-orange/90 text-white font-bold text-sm px-8 py-3.5 rounded-xl transition-all duration-300 hover:scale-[1.02] active:scale-95 cursor-pointer shadow-md shadow-brand-orange/25 whitespace-nowrap">
+            <button
+              type="submit"
+              className="bg-brand-orange hover:bg-brand-orange/90 text-white font-bold text-sm px-8 py-3.5 rounded-xl transition-all duration-300 hover:scale-[1.02] active:scale-95 cursor-pointer shadow-md shadow-brand-orange/25 whitespace-nowrap"
+            >
               Search
             </button>
-          </div>
+          </form>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <a
-              href="#features"
+          <MarketplaceCategories />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              to="/services/food"
               className="bg-brand-orange hover:bg-brand-orange/90 text-white font-bold text-sm px-7 py-3.5 rounded-xl transition-all duration-300 hover:scale-[1.02] cursor-pointer shadow-md shadow-brand-orange/20"
             >
-              Explore Services
-            </a>
+              Start Shopping
+            </Link>
+            <Link
+              to="/book"
+              className="text-brand-dark hover:text-brand-orange font-bold text-sm px-5 py-3.5 rounded-xl border border-brand-border hover:border-brand-orange/30 transition-colors"
+            >
+              Book a ride
+            </Link>
           </div>
 
-          <div className="flex flex-wrap gap-8 pt-2 border-t border-brand-border w-full max-w-xl">
+          <div className="flex flex-wrap gap-6 sm:gap-8 pt-2 border-t border-brand-border w-full max-w-xl">
             {stats.map((stat) => (
               <div key={stat.label}>
                 <p className="text-2xl font-black text-brand-black">{stat.value}</p>

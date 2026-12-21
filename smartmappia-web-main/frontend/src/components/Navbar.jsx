@@ -1,32 +1,35 @@
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Home,
   Info,
   Sparkles,
   Lightbulb,
-  UtensilsCrossed,
-  ShoppingBag,
-  Package,
   HelpCircle,
+  Headphones,
   LogOut,
   LayoutDashboard,
   UserCircle,
+  ShoppingCart,
 } from "lucide-react";
 import { useAuth } from "../portal/lib/AuthProvider";
 import { roleHome } from "../portal/lib/constants";
 import { UserMenu } from "../portal/components/ui";
+import useScrollToHash from "../hooks/useScrollToHash";
 
+// Absolute paths (not bare "#anchor") since Navbar renders on more than one
+// route (/, /services) — a bare hash would try to jump within whatever page
+// it's currently on instead of back to the landing page section.
 const menuLinks = [
-  { name: "Home",         href: "#home",         Icon: Home },
-  { name: "About",        href: "#about",        Icon: Info },
-  { name: "Features",     href: "#features",     Icon: Sparkles },
-  { name: "How It Works", href: "#how-it-works", Icon: Lightbulb },
-  { name: "Restaurants",  href: "#restaurants",  Icon: UtensilsCrossed },
-  { name: "Shop",         href: "#shop",         Icon: ShoppingBag },
-  { name: "Pick & Drop",  href: "#pick-drop",    Icon: Package },
-  { name: "FAQ",          href: "#faq",          Icon: HelpCircle },
+  { name: "Home",         to: "/",              Icon: Home },
+  { name: "Services",     to: "/services",      Icon: Sparkles },
+  { name: "How It Works", to: "/#how-it-works", Icon: Lightbulb },
+  // Follows scroll order: About now sits near the bottom of the landing page,
+  // so listing it second sent people to the end of a page they had not read.
+  { name: "About",        to: "/#about",        Icon: Info },
+  { name: "FAQ",          to: "/#faq",          Icon: HelpCircle },
+  { name: "Support",      to: "/support",       Icon: Headphones },
 ];
 
 function AuthActions({ mobile = false, onNavigate }) {
@@ -73,22 +76,35 @@ function AuthActions({ mobile = false, onNavigate }) {
         )}
 
         {role === "passenger" && (
-          <Link to="/book" onClick={onNavigate}>
-            {mobile ? (
-              <span className="block text-center w-full bg-brand-orange text-white font-black py-4 rounded-2xl text-sm cursor-pointer shadow-lg shadow-brand-orange/25">
-                Book a Ride
-              </span>
-            ) : (
-              <motion.span
-                whileHover={{ scale: 1.05, y: -1 }}
-                whileTap={{ scale: 0.95 }}
-                transition={{ type: "spring", stiffness: 400, damping: 18 }}
-                className="inline-block whitespace-nowrap bg-brand-orange text-white text-xs font-black px-5 py-3 rounded-full cursor-pointer shadow-md shadow-brand-orange/25 hover:shadow-xl hover:shadow-brand-orange/30 transition-shadow duration-300"
-              >
-                Book a Ride
-              </motion.span>
-            )}
-          </Link>
+          <>
+            <Link to="/services/food" onClick={onNavigate}>
+              {mobile ? (
+                <span className="block text-center w-full bg-brand-orange text-white font-black py-4 rounded-2xl text-sm cursor-pointer shadow-lg shadow-brand-orange/25">
+                  Order Now
+                </span>
+              ) : (
+                <motion.span
+                  whileHover={{ scale: 1.05, y: -1 }}
+                  whileTap={{ scale: 0.95 }}
+                  transition={{ type: "spring", stiffness: 400, damping: 18 }}
+                  className="inline-block whitespace-nowrap bg-brand-orange text-white text-xs font-black px-5 py-3 rounded-full cursor-pointer shadow-md shadow-brand-orange/25 hover:shadow-xl hover:shadow-brand-orange/30 transition-shadow duration-300"
+                >
+                  Order Now
+                </motion.span>
+              )}
+            </Link>
+            <Link to="/book" onClick={onNavigate}>
+              {mobile ? (
+                <span className="block text-center w-full font-black py-3.5 rounded-2xl text-sm text-brand-dark border border-brand-border cursor-pointer">
+                  Book a Ride
+                </span>
+              ) : (
+                <span className="inline-block whitespace-nowrap text-xs font-black px-4 py-3 rounded-full cursor-pointer text-brand-dark border border-brand-border hover:border-brand-orange/40 hover:text-brand-orange transition-colors">
+                  Book a Ride
+                </span>
+              )}
+            </Link>
+          </>
         )}
 
         {mobile ? (
@@ -115,7 +131,7 @@ function AuthActions({ mobile = false, onNavigate }) {
           </>
         ) : (
           // Desktop: avatar + name dropdown (My Profile / Order History /
-          // Settings / Logout) — same menu as the portal header.
+          // Payment methods / Logout) — same menu as the portal header.
           <UserMenu />
         )}
       </div>
@@ -135,13 +151,10 @@ function AuthActions({ mobile = false, onNavigate }) {
       >
         Log in
       </Link>
-      {/* Signed-out visitors get account CTAs, not a booking CTA — booking
-          requires an account anyway, so "Book a Ride" only sent them to a
-          login wall. The primary (orange) action is Sign up. */}
-      <Link to="/signup" onClick={onNavigate}>
+      <Link to="/services/food" onClick={onNavigate}>
         {mobile ? (
           <span className="block text-center w-full bg-brand-orange text-white font-black py-4 rounded-2xl text-sm cursor-pointer shadow-lg shadow-brand-orange/25">
-            Sign up
+            Order Now
           </span>
         ) : (
           <motion.span
@@ -150,9 +163,20 @@ function AuthActions({ mobile = false, onNavigate }) {
             transition={{ type: "spring", stiffness: 400, damping: 18 }}
             className="inline-block whitespace-nowrap bg-brand-orange text-white text-xs font-black px-5 py-3 rounded-full cursor-pointer shadow-md shadow-brand-orange/25 hover:shadow-xl hover:shadow-brand-orange/30 transition-shadow duration-300"
           >
-            Sign up
+            Order Now
           </motion.span>
         )}
+      </Link>
+      <Link
+        to="/signup"
+        onClick={onNavigate}
+        className={
+          mobile
+            ? "block text-center w-full font-black py-3 rounded-2xl text-sm text-brand-grey border border-brand-border cursor-pointer"
+            : "whitespace-nowrap text-sm font-bold px-3 py-2 rounded-full cursor-pointer text-brand-grey hover:text-brand-orange transition-colors"
+        }
+      >
+        Sign up
       </Link>
     </div>
   );
@@ -162,6 +186,12 @@ const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [hoveredLink, setHoveredLink] = useState(null);
+  const location = useLocation();
+
+  // Navbar is the one component every marketing page shares, so this is
+  // where cross-page anchor links (e.g. "About" from /services) get their
+  // scroll-into-view behavior.
+  useScrollToHash();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 10);
@@ -190,7 +220,7 @@ const Navbar = () => {
                    px-6 md:px-20 flex items-center justify-between
                    fixed top-0 left-0 z-50"
       >
-        <a href="#home" className="flex items-center gap-2.5 shrink-0" aria-label="Smart Mappia home">
+        <Link to="/" className="flex items-center gap-2.5 shrink-0" aria-label="Smart Mappia home">
           <motion.div
             whileHover={{ scale: 1.1, rotate: -5 }}
             transition={{ type: "spring", stiffness: 320, damping: 14 }}
@@ -206,60 +236,88 @@ const Navbar = () => {
           <span className="text-lg font-black tracking-tight whitespace-nowrap text-brand-black">
             Smart <span className="text-brand-orange">Mappia</span>
           </span>
-        </a>
+        </Link>
 
-        <ul className="hidden lg:flex items-center gap-0.5 text-sm font-semibold">
-          {menuLinks.map((link, index) => (
-            <li key={index}>
-              <a
-                href={link.href}
-                onMouseEnter={() => setHoveredLink(index)}
-                onMouseLeave={() => setHoveredLink(null)}
-                className="relative flex items-center whitespace-nowrap px-3 py-2 rounded-full
-                           text-brand-grey hover:text-brand-orange
-                           transition-colors duration-150"
-              >
-                {hoveredLink === index && (
-                  <motion.span
-                    layoutId="nav-pill"
-                    className="absolute inset-0 bg-orange-50 rounded-full"
-                    transition={{ type: "spring", stiffness: 380, damping: 32 }}
-                  />
-                )}
-                <span className="relative z-10">{link.name}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
+        <div className="hidden 2xl:flex items-center gap-1 ml-auto mr-0">
+          <ul className="flex items-center gap-0.5 text-sm font-semibold">
+            {menuLinks.map((link, index) => {
+              const active = link.to === location.pathname;
+              return (
+              <li key={index}>
+                <Link
+                  to={link.to}
+                  onMouseEnter={() => setHoveredLink(index)}
+                  onMouseLeave={() => setHoveredLink(null)}
+                  className={`relative flex items-center whitespace-nowrap px-2.5 py-2 rounded-full
+                             transition-colors duration-150 ${
+                               active
+                                 ? "text-brand-orange"
+                                 : "text-brand-grey hover:text-brand-orange"
+                             }`}
+                >
+                  {(hoveredLink === index || active) && (
+                    <motion.span
+                      layoutId="nav-pill"
+                      className="absolute inset-0 bg-orange-50 rounded-full"
+                      transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                    />
+                  )}
+                  <span className="relative z-10">{link.name}</span>
+                </Link>
+              </li>
+              );
+            })}
+          </ul>
 
-        <div className="hidden lg:flex">
+          <span className="w-px h-6 bg-brand-border mx-2" aria-hidden="true" />
+
+          <Link
+            to="/services/food"
+            title="Browse marketplace"
+            aria-label="Browse marketplace"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-brand-orange/10 text-brand-orange hover:bg-brand-orange hover:text-white transition-colors shrink-0"
+          >
+            <ShoppingCart className="w-4 h-4" />
+          </Link>
+
           <AuthActions />
         </div>
 
-        <button
-          onClick={() => setIsOpen(!isOpen)}
-          aria-label="Toggle menu"
-          className="block lg:hidden focus:outline-none z-50 cursor-pointer
-                     p-2 rounded-xl hover:bg-orange-50 transition-colors"
-        >
-          <div className="w-6 h-[18px] flex flex-col justify-between">
-            <motion.span
-              animate={isOpen ? { rotate: 45, y: 8 } : { rotate: 0, y: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 22 }}
-              className="block h-0.5 w-full bg-brand-dark rounded-full"
-            />
-            <motion.span
-              animate={isOpen ? { opacity: 0, scaleX: 0 } : { opacity: 1, scaleX: 1 }}
-              transition={{ duration: 0.18 }}
-              className="block h-0.5 w-full bg-brand-dark rounded-full"
-            />
-            <motion.span
-              animate={isOpen ? { rotate: -45, y: -8 } : { rotate: 0, y: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 22 }}
-              className="block h-0.5 w-full bg-brand-dark rounded-full"
-            />
-          </div>
-        </button>
+        <div className="flex items-center gap-1 2xl:hidden">
+          {location.pathname === "/" && (
+            <Link
+              to="/shop"
+              title="Cart"
+              aria-label="Cart"
+              className="inline-flex items-center justify-center w-10 h-10 rounded-xl text-brand-orange hover:bg-orange-50 transition-colors"
+            >
+              <ShoppingCart className="w-5 h-5" />
+            </Link>
+          )}
+          <button
+            onClick={() => setIsOpen(!isOpen)}
+            aria-label="Toggle menu"
+            className="block focus:outline-none z-50 cursor-pointer p-2 rounded-xl hover:bg-orange-50 transition-colors"
+          >
+            <div className="w-6 h-[18px] flex flex-col justify-between">
+              <motion.span
+                animate={isOpen ? { rotate: 45, y: 8 } : { rotate: 0, y: 0 }}
+                transition={{ type: "spring", stiffness: 300, damping: 22 }}
+                className="block h-0.5 w-full bg-brand-dark rounded-full"
+              />
+              <motion.span
+                animate={isOpen ? { opacity: 0, scaleX: 0 } : { opacity: 1, scaleX: 1 }}
+                transition={{ duration: 0.18 }}
+                className="block h-0.5 w-full bg-brand-dark rounded-full"
+              />
+              <motion.span
+                animate={isOpen ? { rotate: -45, y: -8 } : { rotate: 0, y: 0 }}
+                transition={{ type: "spring", stiffness: 300, damping: 22 }}
+                className="block h-0.5 w-full bg-brand-dark rounded-full"
+              />
+            </div>
+          </button>
+        </div>
       </motion.nav>
 
       <AnimatePresence>
@@ -271,7 +329,7 @@ const Navbar = () => {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.22 }}
               onClick={() => setIsOpen(false)}
-              className="fixed inset-0 bg-black/30 z-40 lg:hidden"
+              className="fixed inset-0 bg-black/30 z-40 2xl:hidden"
             />
 
             <motion.div
@@ -281,7 +339,7 @@ const Navbar = () => {
               transition={{ type: "tween", duration: 0.22, ease: "easeOut" }}
               style={{ willChange: "transform" }}
               className="fixed top-0 right-0 h-full w-72 bg-white
-                         rounded-l-3xl z-45 lg:hidden
+                         rounded-l-3xl z-45 2xl:hidden
                          flex flex-col justify-between shadow-2xl overflow-hidden"
             >
               <div className="absolute top-0 left-0 right-0 h-1
@@ -290,15 +348,21 @@ const Navbar = () => {
 
               <div className="pt-28 px-6">
                 <ul className="flex flex-col gap-0.5">
-                  {menuLinks.map((link, index) => (
+                  {menuLinks.map((link, index) => {
+                    const active = link.to === location.pathname;
+                    return (
                     <li key={index}>
-                      <a
-                        href={link.href}
+                      <Link
+                        to={link.to}
                         onClick={() => setIsOpen(false)}
-                        className="flex items-center gap-3 px-4 py-3 rounded-2xl
-                                   text-brand-grey hover:text-brand-orange
+                        className={`flex items-center gap-3 px-4 py-3 rounded-2xl
+                                   hover:text-brand-orange
                                    hover:bg-orange-50 transition-all duration-150
-                                   font-semibold text-base group"
+                                   font-semibold text-base group ${
+                                     active
+                                       ? "text-brand-orange bg-orange-50"
+                                       : "text-brand-grey"
+                                   }`}
                       >
                         <link.Icon className="w-5 h-5 text-brand-orange shrink-0" strokeWidth={2} />
                         <span>{link.name}</span>
@@ -307,9 +371,10 @@ const Navbar = () => {
                                          transition-opacity duration-150">
                           →
                         </span>
-                      </a>
+                      </Link>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               </div>
 

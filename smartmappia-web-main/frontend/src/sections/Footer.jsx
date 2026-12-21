@@ -1,27 +1,30 @@
-import { openLegalModal } from "../portal/lib/legal";
+import { Link } from "react-router-dom";
 import { COMPANY } from "../config/company";
 import { notifyUnderDevelopment } from "../portal/lib/notify";
 
 const legalLinks = [
-  { label: "Privacy Policy", kind: "privacy" },
-  { label: "Terms of Service", kind: "terms" },
-  { label: "Cookie Preferences", kind: null },
+  { label: "Privacy Policy", href: "/privacy-policy" },
+  { label: "Terms of Service", href: "/terms-of-service" },
+  { label: "Cookie Preferences", href: "/cookie-preferences" },
 ];
 
+// Absolute paths (not bare "#anchor") since Footer renders on more than one
+// route (/, /services) — see Navbar's menuLinks for the same reasoning.
 const exploreLinks = [
-  { label: "Features", href: "#features" },
-  { label: "How It Works", href: "#how-it-works" },
-  { label: "Restaurants", href: "#restaurants" },
-  { label: "Shop", href: "#shop" },
-  { label: "Pick & Drop", href: "#pick-drop" },
+  { label: "Our Services", href: "/services" },
+  { label: "Food Delivery", href: "/food" },
+  { label: "Shop", href: "/shop" },
+  { label: "Pick & Drop", href: "/book" },
+  { label: "How It Works", href: "/#how-it-works" },
 ];
 
 const companyLinks = [
-  { label: "About Us", href: "#about" },
+  { label: "About Us", href: "/#about" },
   { label: "Careers", href: "#" },
   { label: "Blog", href: "#" },
   { label: "Partners", href: "#" },
-  { label: "FAQ", href: "#faq" },
+  { label: "FAQ", href: "/#faq" },
+  { label: "Customer Service", href: "/support" },
 ];
 
 const socialLinks = [
@@ -48,19 +51,18 @@ const socialLinks = [
 ];
 
 const FooterLink = ({ href, children }) => (
-  <a
-    href={href}
+  <Link
+    to={href}
     className="text-sm text-white/55 hover:text-brand-orange transition-colors duration-200 inline-flex items-center gap-1 group"
   >
     <span className="w-0 group-hover:w-2 h-px bg-brand-orange transition-all duration-200" />
     {children}
-  </a>
+  </Link>
 );
 
 const Footer = () => {
   return (
     <footer className="relative w-full bg-brand-black text-white overflow-hidden">
-      {/* Logo-inspired gradient accent */}
       <div className="h-1 w-full bg-linear-to-r from-brand-orange via-orange-400 to-brand-red" />
 
       <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
@@ -76,8 +78,69 @@ const Footer = () => {
         />
       </div>
 
-      {/* CTA strip */}
-      <div className="relative z-10 border-b border-white/8">
+      <div className="2xl:hidden relative z-10 px-5 pt-8 pb-7">
+        <Link to="/" className="flex items-center gap-2.5 w-fit">
+          <img src="/mappia-new-logo.png" alt="" className="w-9 h-9 object-contain" />
+          <span className="text-base font-black tracking-tight">
+            Smart <span className="text-brand-orange">Mappia</span>
+          </span>
+        </Link>
+        <p className="text-xs text-white/50 mt-3 leading-relaxed">
+          Food, groceries, and airport rides across Riyadh.
+        </p>
+
+        <div className="grid grid-cols-3 gap-2 mt-5">
+          {[
+            { to: "/services/food", label: "Food" },
+            { to: "/shop", label: "Shop" },
+            { to: "/book", label: "Ride" },
+          ].map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="text-center text-xs font-black text-white bg-white/5 border border-white/10 rounded-xl py-2.5"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+
+        <div className="flex gap-2 mt-5">
+          {socialLinks.map(({ label, path, href }) => (
+            <a
+              key={label}
+              href={href}
+              aria-label={label}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-9 h-9 rounded-xl flex items-center justify-center border border-white/10 bg-white/5 text-white/55"
+            >
+              <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
+                <path d={path} />
+              </svg>
+            </a>
+          ))}
+        </div>
+
+        <div className="mt-6 pt-5 border-t border-white/10 flex flex-col gap-3">
+          <Link to="/support" className="text-xs font-bold text-white/70">
+            Help & support
+          </Link>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {legalLinks.map(({ label, href }) => (
+              <Link key={label} to={href} className="text-[11px] text-white/40">
+                {label}
+              </Link>
+            ))}
+          </div>
+          <p className="text-[11px] text-white/30">
+            © 2026 Smart Mappia. All rights reserved.
+          </p>
+        </div>
+      </div>
+
+      <div className="hidden 2xl:block">
+        <div className="relative z-10 border-b border-white/8">
         <div className="max-w-7xl mx-auto px-6 md:px-8 py-10 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="text-center md:text-left">
             <p className="text-xs font-bold tracking-widest uppercase text-brand-orange mb-1">
@@ -131,12 +194,10 @@ const Footer = () => {
         </div>
       </div>
 
-      {/* Main grid */}
       <div className="relative z-10 max-w-7xl mx-auto px-6 md:px-8 pt-14 pb-10">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 lg:gap-12">
-          {/* Brand */}
           <div className="lg:col-span-2 flex flex-col gap-5">
-            <a href="#home" className="flex items-center gap-3 group w-fit">
+            <Link to="/" className="flex items-center gap-3 group w-fit">
               <div className="relative">
                 <div className="absolute inset-0 rounded-full bg-linear-to-br from-brand-orange to-brand-red blur-md opacity-40 group-hover:opacity-60 transition-opacity" />
                 <img
@@ -151,7 +212,7 @@ const Footer = () => {
                   Mappia
                 </span>
               </span>
-            </a>
+            </Link>
 
             <p className="text-sm leading-relaxed max-w-xs text-white/50">
               Order food, send packages, and book airport transfers, all in one app
@@ -176,7 +237,6 @@ const Footer = () => {
             </div>
           </div>
 
-          {/* Explore */}
           <div>
             <h4 className="text-xs font-bold uppercase tracking-widest mb-5 text-brand-orange">
               Explore
@@ -190,7 +250,6 @@ const Footer = () => {
             </ul>
           </div>
 
-          {/* Company */}
           <div>
             <h4 className="text-xs font-bold uppercase tracking-widest mb-5 text-brand-orange">
               Company
@@ -204,7 +263,6 @@ const Footer = () => {
             </ul>
           </div>
 
-          {/* Contact */}
           <div>
             <h4 className="text-xs font-bold uppercase tracking-widest mb-5 text-brand-orange">
               Contact
@@ -299,7 +357,7 @@ const Footer = () => {
                   rel="noreferrer"
                   className="pt-1 hover:text-brand-orange transition-colors"
                 >
-                  Chat on WhatsApp
+                  WhatsApp {COMPANY.whatsappDisplay}
                 </a>
               </li>
               <li className="flex items-start gap-3 text-sm text-white/55">
@@ -355,7 +413,6 @@ const Footer = () => {
         </div>
       </div>
 
-      {/* Bottom bar */}
       <div className="relative z-10 border-t border-white/8">
         <div className="max-w-7xl mx-auto px-6 md:px-8 py-5 flex flex-col md:flex-row items-center justify-between gap-3">
           <p className="text-xs text-white/35">
@@ -366,24 +423,14 @@ const Footer = () => {
             . All rights reserved.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-            {legalLinks.map(({ label, kind }, i, arr) => (
+            {legalLinks.map(({ label, href }, i, arr) => (
               <span key={label} className="flex items-center gap-5">
-                {kind ? (
-                  <button
-                    type="button"
-                    onClick={() => openLegalModal(kind)}
-                    className="text-xs text-white/35 hover:text-white/70 transition-colors duration-200 cursor-pointer"
-                  >
-                    {label}
-                  </button>
-                ) : (
-                  <a
-                    href="#"
-                    className="text-xs text-white/35 hover:text-white/70 transition-colors duration-200"
-                  >
-                    {label}
-                  </a>
-                )}
+                <Link
+                  to={href}
+                  className="text-xs text-white/35 hover:text-white/70 transition-colors duration-200"
+                >
+                  {label}
+                </Link>
                 {i < arr.length - 1 && (
                   <span className="text-white/15 hidden sm:inline">·</span>
                 )}
@@ -391,6 +438,7 @@ const Footer = () => {
             ))}
           </div>
         </div>
+      </div>
       </div>
     </footer>
   );

@@ -1,9 +1,5 @@
 // ---------------------------------------------------------------------
-// Auth middleware (Supabase JWT).
-//
-// The frontend authenticates with Supabase Auth and sends the access token
-// as `Authorization: Bearer <jwt>`. We verify it with Supabase, then load
-// the matching `profiles` row to get the app role + driver approval state.
+// Auth middleware for app-owned bearer sessions backed by PostgreSQL.
 //
 //   requireToken          -> valid token only (profile may not exist yet)
 //   requireAuth           -> valid token + an existing profile  (req.userId)
@@ -14,20 +10,16 @@
 //                         -> requireMerchant + that merchant's vertical (req.merchant)
 //   requireApprovedDriver -> requireDriver + driver_approved = true
 // ---------------------------------------------------------------------
-const { supabase } = require('../lib/supabase');
-
-function getBearer(req) {
-  const header = req.get('authorization') || '';
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1] : null;
-}
+const { findSession } = require('../lib/appSessions');
+const { setContextUser } = require('../lib/requestContext');
+const profileRepository = require('../repositories/profileRepository');
+const merchantRepository = require('../repositories/merchantRepository');
 
 async function authenticate(req) {
-  const token = getBearer(req);
-  if (!token) return null;
-  const { data, error } = await supabase.auth.getUser(token);
-  if (error || !data || !data.user) return null;
-  return data.user;
+  const session = await findSession(req);
+  if (!session) return null;
+  req.appSessionId = session.id;
+  return session.user;
 }
 
 async function requireToken(req, res, next) {
@@ -48,18 +40,21 @@ async function requireAuth(req, res, next) {
     if (!user) return res.status(401).json({ error: 'Authentication required' });
     req.authUser = { id: user.id, email: user.email };
 
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('id, role, full_name, whatsapp_number, mobile_number, email, driver_approved, service_types')
-      .eq('id', user.id)
-      .maybeSingle();
+    const profile = await profileRepository.getProfileById(user.id);
 
     if (!profile) {
       return res.status(403).json({ error: 'Profile not set up. Please complete registration.' });
     }
+    // Deactivated accounts are checked on every authenticated request, not only at sign in.
+    if (profile.disabled_at) {
+      return res.status(403).json({ error: 'This account has been deactivated.' });
+    }
     req.profile = profile;
     req.role = profile.role;
     req.userId = profile.id;
+    // Every other guard composes through this one, so this is what puts a
+    // name against a row in the admin Errors page.
+    setContextUser({ id: profile.id, email: user.email, role: profile.role });
     return next();
   } catch (err) {
     console.error('requireAuth error:', err);
@@ -113,15 +108,7 @@ function requireMerchantVertical(vertical) {
       // unhandled rejection here would surface as a process-level crash on
       // Node >= 15. Everything below is wrapped.
       try {
-        const { data, error } = await supabase
-          .from('merchants')
-          .select('id, name, vertical, is_active, status, credit_limit, credit_used')
-          .eq('owner_id', req.merchantOwnerId)
-          .maybeSingle();
-        if (error) {
-          console.error('requireMerchantVertical error:', error);
-          return res.status(500).json({ error: 'Unexpected server error' });
-        }
+        const data = await merchantRepository.getByOwner(req.merchantOwnerId);
         // Admin bypass. It still runs the lookup first so req.merchant is
         // populated when the admin happens to own a merchant row — an
         // earlier version returned early and 404'd admins across the whole
@@ -167,6 +154,7 @@ function requireApprovedDriver(req, res, next) {
 }
 
 module.exports = {
+  authenticate,
   requireToken,
   requireAuth,
   requireAdmin,

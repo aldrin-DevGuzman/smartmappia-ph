@@ -4,7 +4,7 @@
 // Every alert is written to the recipient's inbox and, when configured, sent
 // to that recipient's registered web-push devices.
 // ---------------------------------------------------------------------
-const { supabase } = require('./supabase');
+const database = require('./database/pool');
 const { sendWebPush } = require('./webPush');
 
 const COPY = {
@@ -42,10 +42,30 @@ const COPY = {
   food_order_accepted: { title: 'Restaurant accepted your order', body: 'Your order is being prepared.' },
   food_order_rejected: { title: 'Order rejected', body: 'The restaurant could not accept your order.' },
   food_order_preparing: { title: 'Your order is being prepared', body: 'The kitchen is preparing your food.' },
+  // The three below are the "kitchen never started" chase — see
+  // lib/foodPreparingReminder.js. They repeat every reminder interval.
+  food_order_preparing_reminder: {
+    title: 'Start preparing this order',
+    body: 'An order is still waiting. Tap "Start preparing" so the customer knows the kitchen began.',
+  },
+  admin_food_order_preparing_overdue: {
+    title: 'Restaurant has not started preparing',
+    body: 'An order is past the reminder window and still not in the kitchen.',
+  },
+  food_order_delayed: {
+    title: 'Your order is taking a little longer',
+    body: 'We are following up with the restaurant.',
+  },
   food_order_ready: { title: 'Your order is ready', body: 'Waiting for a rider to pick it up.' },
   food_order_out_for_delivery: { title: 'Your order was picked up', body: 'Your rider is on the way.' },
   food_order_delivered: { title: 'Order delivered', body: 'Enjoy your meal!' },
   food_order_cancelled: { title: 'Order cancelled', body: 'This order will not be delivered.' },
+  // Separate from the generic cancel: the customer needs to know it was
+  // the restaurant's decision, not ours and not a payment problem.
+  food_order_cancelled_by_store: {
+    title: 'The restaurant cancelled your order',
+    body: 'Open the order to see why. Any payment you made will be refunded.',
+  },
 
   // --- Ecommerce ("shop") ---
   shop_order_placed: { title: 'Order placed', body: 'We have your order. Complete payment to confirm it.' },
@@ -60,6 +80,10 @@ const COPY = {
   shop_order_out_for_delivery: { title: 'Your order was picked up', body: 'Your rider is on the way.' },
   shop_order_delivered: { title: 'Order delivered', body: 'Thanks for shopping with Smart Mappia.' },
   shop_order_cancelled: { title: 'Order cancelled', body: 'This order will not be delivered.' },
+  shop_order_cancelled_by_store: {
+    title: 'The store cancelled your order',
+    body: 'Open the order to see why. Any payment you made will be refunded.',
+  },
   shop_order_expired: {
     title: 'Order expired',
     body: 'We released your items because payment was not completed in time.',
@@ -111,21 +135,13 @@ async function logNotification({
   try {
     const sentAt = new Date().toISOString();
     const copy = notificationCopy(type, title, body);
-    const { data, error } = await supabase
-      .from('notification_events')
-      .insert({
-        user_id: userId,
-        booking_id: bookingId,
-        order_id: orderId,
-        shop_order_id: shopOrderId,
-        type,
-        channel,
-        code,
-        sent_at: sentAt,
-      })
-      .select('id, type, booking_id, order_id, shop_order_id, code, channel, read_at, sent_at, created_at')
-      .single();
-    if (error) throw error;
+    const { rows } = await database.query(
+      `INSERT INTO public.notification_events(user_id,booking_id,order_id,shop_order_id,type,channel,code,sent_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING id,type,booking_id,order_id,shop_order_id,code,channel,read_at,sent_at,created_at`,
+      [userId,bookingId,orderId,shopOrderId,type,channel,code,sentAt],
+    );
+    const data = rows[0];
 
     const payload = {
       id: data.id,
@@ -151,12 +167,8 @@ async function logNotification({
 }
 
 async function notifyAdmins(notification) {
-  const { data, error } = await supabase.from('profiles').select('id').eq('role', 'admin');
-  if (error) {
-    console.error('notifyAdmins lookup error:', error.message || error);
-    return;
-  }
-  await Promise.all((data || []).map(({ id }) => logNotification({ ...notification, userId: id })));
+  const { rows } = await database.query("SELECT id FROM public.profiles WHERE role='admin'");
+  await Promise.all(rows.map(({ id }) => logNotification({ ...notification, userId: id })));
 }
 
 module.exports = { logNotification, notifyAdmins };

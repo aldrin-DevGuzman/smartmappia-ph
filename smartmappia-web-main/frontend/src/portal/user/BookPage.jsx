@@ -16,8 +16,9 @@ import {
   Smartphone,
   Banknote,
 } from 'lucide-react';
+import useCardAvailable from '../lib/useCardAvailable';
 import { api } from '../lib/api';
-import { uploadProofFile } from '../lib/supabaseClient';
+import { uploadProofFile } from '../lib/gatewayClient';
 import { AIRPORTS, fareBreakdown, airportDropdownOptions } from '../lib/constants';
 import { PortalShell, Card, Field, inputClass, btnPrimary, btnGhost, Spinner } from '../components/ui';
 import LocationPicker from '../components/LocationPicker';
@@ -31,12 +32,29 @@ import {
   MapPinLegend,
   LegalConsentNote,
 } from '../../components/booking/BookingUI';
-import TapPayButton from '../../components/booking/TapPayButton';
+import CardPaySection from '../components/CardPaySection';
 
 const FARE = fareBreakdown();
 const AIRPORT_OPTIONS = airportDropdownOptions();
 
+const PAY_METHODS = [
+  { id: 'stcpay_manual', label: 'STC Pay', hint: 'Transfer + upload the screenshot', icon: Smartphone },
+  { id: 'cash', label: 'Cash', hint: 'Pay your driver in cash at pickup', icon: Banknote },
+];
+
+// See the note in food/FoodCheckoutPage.jsx - same rule, same server check.
+const CARD_METHOD = {
+  id: 'tap',
+  label: 'Card',
+  hint: 'Pay now with a card, Apple Pay or mada',
+  icon: CreditCard,
+};
+
 export default function BookPage() {
+  // Card is offered only when the gateway is live; the server re-checks on
+  // create, because a picker is a suggestion and a stale tab is not evidence.
+  const cardOn = useCardAvailable();
+  const payMethods = cardOn ? [...PAY_METHODS, CARD_METHOD] : PAY_METHODS;
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { profile } = useAuth();
@@ -48,6 +66,8 @@ export default function BookPage() {
   const [airport, setAirport] = useState(AIRPORTS[0]);
   const [homeAddress, setHomeAddress] = useState('');
   const [homeCoords, setHomeCoords] = useState(null);
+  const [homeStreet, setHomeStreet] = useState('');
+  const [homeBuilding, setHomeBuilding] = useState('');
   const [datetime, setDatetime] = useState('');
   const [name, setName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
@@ -74,6 +94,16 @@ export default function BookPage() {
 
   const [booking, setBooking] = useState(null);
   const [instructions, setInstructions] = useState(null);
+  // STC Pay manual transfer is a super-admin switch (0044). Absent means
+  // on, so an older backend that does not send the field still shows it.
+  const stcOn = instructions?.stcPayAvailable !== false;
+  // The payment step shows ONE method: the one chosen at booking. Stacking
+  // the card form on top of the transfer details asked the customer to
+  // decide a second time, having already decided.
+  //
+  // Bookings placed before card was a picker option carry 'stcpay_manual',
+  // so they still land on the transfer details - what they were promised.
+  const chosenCard = instructions?.paymentMethod === 'tap';
   const [file, setFile] = useState(null);
   const [copied, setCopied] = useState(null);
 
@@ -103,8 +133,16 @@ export default function BookPage() {
     if (!homePoint?.lat || !homePoint?.lng) {
       return setError('Please select your address from the suggestions or use current location.');
     }
-    const home = { address: homeAddress, lat: homePoint.lat, lng: homePoint.lng };
-    const air = { address: airport.name, lat: airport.lat, lng: airport.lng };
+    // Street/building describe the customer's own address, so they follow the
+    // home leg — pickup or dropoff depending on the trip direction.
+    const home = {
+      address: homeAddress,
+      lat: homePoint.lat,
+      lng: homePoint.lng,
+      street: homeStreet.trim() || null,
+      building: homeBuilding.trim() || null,
+    };
+    const air = { address: airport.name, lat: airport.lat, lng: airport.lng, street: null, building: null };
     const toAirport = direction === 'house_to_airport';
     const pickup = toAirport ? home : air;
     const dropoff = toAirport ? air : home;
@@ -117,9 +155,13 @@ export default function BookPage() {
         pickup_address: pickup.address,
         pickup_lat: pickup.lat,
         pickup_lng: pickup.lng,
+        pickup_street: pickup.street,
+        pickup_building: pickup.building,
         dropoff_address: dropoff.address,
         dropoff_lat: dropoff.lat,
         dropoff_lng: dropoff.lng,
+        dropoff_street: dropoff.street,
+        dropoff_building: dropoff.building,
         pickup_datetime: new Date(datetime).toISOString(),
         passenger_name: name,
         passenger_whatsapp: whatsapp,
@@ -247,10 +289,14 @@ export default function BookPage() {
                 placeholder="Search nearby places, streets, or districts"
                 address={homeAddress}
                 coords={homeCoords}
+                street={homeStreet}
+                buildingNumber={homeBuilding}
                 showMap={false}
-                onChange={({ address: nextAddress, coords: nextCoords }) => {
+                onChange={({ address: nextAddress, coords: nextCoords, street: nextStreet, buildingNumber: nextBuilding }) => {
                   setHomeAddress(nextAddress);
                   setHomeCoords(nextCoords);
+                  setHomeStreet(nextStreet || '');
+                  setHomeBuilding(nextBuilding || '');
                 }}
               />
               {homePoint && <LocationHint active lat={homePoint.lat} lng={homePoint.lng} />}
@@ -268,10 +314,7 @@ export default function BookPage() {
               <div>
                 <p className="text-xs font-bold text-brand-grey uppercase tracking-wide mb-2">How would you like to pay?</p>
                 <div className="space-y-2">
-                  {[
-                    { id: 'stcpay_manual', label: 'STC Pay', hint: 'Transfer + upload the screenshot', icon: Smartphone },
-                    { id: 'cash', label: 'Cash', hint: 'Pay your driver in cash at pickup', icon: Banknote },
-                  ].map(({ id, label, hint, icon: Icon }) => (
+                  {payMethods.map(({ id, label, hint, icon: Icon }) => (
                     <button
                       key={id}
                       type="button"
@@ -347,13 +390,28 @@ export default function BookPage() {
 
             <div className="p-6 space-y-6">
               <div>
-                <TapPayButton bookingCode={booking.bookingCode} />
+                {chosenCard && (
+                  <CardPaySection
+                    code={booking.bookingCode}
+                    amount={instructions.fare?.total ?? instructions.amount}
+                    available={instructions.cardAvailable}
+                    charge={(code, body, key) => api.bookingCardCharge(code, body, key)}
+                    // A card payment confirms the booking and starts the driver
+                    // dispatch immediately, so go straight to tracking.
+                    onPaid={() => navigate(`/track/${booking.bookingCode}`)}
+                    onError={setError}
+                  />
+                )}
+                {!chosenCard && stcOn && (
                 <div className="relative my-5 text-center">
                   <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-brand-border" /></div>
                   <span className="relative bg-white px-3 text-xs font-bold uppercase tracking-wider text-brand-grey">or pay manually</span>
                 </div>
+                )}
               </div>
 
+              {!chosenCard && stcOn && (
+                <>
               <div>
                 <div className="flex items-center gap-2 mb-4">
                   <span className="w-8 h-8 rounded-xl bg-brand-warm text-brand-orange flex items-center justify-center">
@@ -367,8 +425,8 @@ export default function BookPage() {
 
                 <div className="rounded-2xl border border-brand-border divide-y divide-brand-border overflow-hidden">
                   {[
-                    { key: 'number', label: 'STC Pay number', value: instructions.stcPay.number || '—' },
-                    { key: 'name', label: 'Recipient', value: instructions.stcPay.recipientName },
+                    { key: 'number', label: 'STC Pay number', value: instructions.stcPay?.number || '—' },
+                    { key: 'name', label: 'Recipient', value: instructions.stcPay?.recipientName },
                     { key: 'ref', label: 'Reference (add as note)', value: instructions.reference, mono: true },
                   ].map(({ key, label, value, mono }) => (
                     <div key={key} className="flex items-center justify-between gap-3 px-4 py-3 bg-white">
@@ -447,10 +505,18 @@ export default function BookPage() {
               <button onClick={submitProof} disabled={busy || !file} className={btnPrimary + ' w-full py-4'}>
                 {busy ? <Spinner className="!border-white/40 !border-t-white" /> : <><Upload className="w-4 h-4" /> Submit proof & start tracking</>}
               </button>
+                </>
+              )}
 
-              {instructions.testMode && (
+              {stcOn && instructions.testMode && (
                 <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-center font-medium">
                   Test mode is ON — your payment will auto-verify instantly.
+                </p>
+              )}
+
+              {!chosenCard && !stcOn && (
+                <p className="text-sm text-brand-grey bg-brand-warm border border-brand-border rounded-xl px-4 py-3">
+                  Online payment is unavailable right now. Your booking is held — pay the driver in cash, or contact support.
                 </p>
               )}
             </div>

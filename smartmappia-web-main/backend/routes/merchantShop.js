@@ -5,6 +5,7 @@ const { validateBody } = require('../lib/validate');
 const { merchantOrderLimiter } = require('../middleware/rateLimiters');
 const ctrl = require('../controllers/merchantShopController');
 const orders = require('../controllers/merchantShopOrdersController');
+const hours = require('../controllers/merchantHoursController');
 
 // ROUTER-LEVEL GUARD, not per-route. Every endpoint in this file is
 // protected, including ones added tomorrow — the failure mode of per-route
@@ -25,6 +26,8 @@ router.patch(
     description: { type: 'string', maxLength: 2000, nullable: true },
     logo_url: { type: 'string', maxLength: 500, nullable: true },
     address: { type: 'string', maxLength: 500, nullable: true },
+    street: { type: 'string', maxLength: 200, nullable: true },
+    building_number: { type: 'string', maxLength: 100, nullable: true },
     lat: { type: 'number', min: -90, max: 90, nullable: true },
     lng: { type: 'number', min: -180, max: 180, nullable: true },
     // is_active, is_featured, badge, status, credit_*, vertical and owner_id
@@ -47,6 +50,22 @@ router.post(
 );
 
 // --- Catalogue ---
+// --- Opening hours + "closed now" (0038) ---
+// The store id comes from the session, never the request. Deliberately NOT
+// folded into the profile PATCH whitelist above, which exists to stop a
+// store listing itself or clearing its own credit.
+router.get('/hours', hours.ownerGetHours);
+router.put(
+  '/hours',
+  validateBody({ hours: { type: 'array', itemType: 'object', maxItems: 50, required: true } }),
+  hours.ownerSetHours
+);
+router.patch(
+  '/accepting-orders',
+  validateBody({ accepting_orders: { type: 'boolean', required: true } }),
+  hours.ownerSetAccepting
+);
+
 router.get('/catalogue', ctrl.getCatalogue);
 router.get('/analytics', ctrl.getAnalytics);
 
@@ -147,6 +166,16 @@ router.patch(
   // rider-only, backed by photo proof and a geofence.
   validateBody({ status: { type: 'string', required: true, enum: ['packing', 'ready'] } }),
   orders.advanceStatus
+);
+// Withdraw an order the store already accepted. `reason` is REQUIRED here
+// where the admin route leaves it optional: the customer is shown this
+// sentence verbatim, and "cancelled, no reason given" is the message this
+// endpoint exists to avoid.
+router.post(
+  '/orders/:code/cancel',
+  merchantOrderLimiter,
+  validateBody({ reason: { type: 'string', required: true, maxLength: 300 } }),
+  orders.cancelOrder
 );
 
 module.exports = router;

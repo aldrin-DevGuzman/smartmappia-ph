@@ -14,9 +14,9 @@
 //   * 'packing' replaces 'preparing'
 //   * reject / cancel additionally release the reserved stock
 // ---------------------------------------------------------------------
-const { supabase } = require('./supabase');
+const database = require('./database/pool');
 const { config } = require('./config');
-const { round2, creditAfterCharge } = require('./shopMoney');
+const { round2 } = require('./shopMoney');
 const { releaseShopStock } = require('./stock');
 const { logShopEvent } = require('./foodEvents');
 const { logAudit } = require('./audit');
@@ -41,13 +41,13 @@ function creditView(merchant) {
 }
 
 async function loadOrderByCode(code) {
-  const { data } = await supabase.from('shop_orders').select('*').eq('order_code', code).maybeSingle();
-  return data;
+  const { rows } = await database.query('SELECT * FROM public.shop_orders WHERE order_code=$1 LIMIT 1', [code]);
+  return rows[0] || null;
 }
 
 async function loadMerchantById(id) {
-  const { data } = await supabase.from('merchants').select('*').eq('id', id).maybeSingle();
-  return data;
+  const { rows } = await database.query('SELECT * FROM public.merchants WHERE id=$1 LIMIT 1', [id]);
+  return rows[0] || null;
 }
 
 const auditAction = (base, actorRole) => (actorRole === 'admin' ? `admin_${base}` : `merchant_${base}`);
@@ -66,68 +66,36 @@ async function acceptOrderCore({ orderCode, actorId, actorRole }) {
   if (!merchant) return { httpStatus: 404, body: { error: 'Store not found' } };
 
   const margin = round2(Number(order.platform_margin_total));
-  const credit = creditAfterCharge(merchant, margin);
 
-  if (merchant.status === 'suspended' || !credit.canAccept) {
+  // Mirrors the food twin: THE MARKUP IS COLLECTED ONCE, AT CHECKOUT. It is
+  // already inside the list price the customer paid and is withheld from the
+  // store payout, so accepting must not charge it to the credit line too.
+  // Admin suspension is a moderation control and still blocks.
+  if (merchant.status === 'suspended') {
     logShopEvent({
       eventName: 'service_suspended',
       merchantId: merchant.id,
-      params: { final_balance: credit.before, merchant_id: merchant.id },
+      params: { merchant_id: merchant.id },
     });
     return {
       httpStatus: 403,
       body: {
-        error:
-          `${merchant.name} has used up its SAR ${credit.limit.toFixed(2)} credit ` +
-          `(SAR ${credit.before.toFixed(2)}). Reconcile the balance before accepting new orders.`,
-        failure_reason: 'credit_exhausted',
+        error: `${merchant.name} is suspended and cannot accept new orders.`,
+        failure_reason: 'merchant_suspended',
         credit: creditView(merchant),
       },
     };
   }
 
-  // Charge with a compare-and-swap on the previous balance so two
-  // simultaneous accepts can't both slip under the limit.
-  const nextStatus = credit.exhausted ? 'suspended' : merchant.status;
-  const { data: chargedRows, error: chargeErr } = await supabase
-    .from('merchants')
-    .update({ credit_used: credit.after, status: nextStatus })
-    .eq('id', merchant.id)
-    .eq('credit_used', merchant.credit_used)
-    .select('id');
-  if (chargeErr) {
-    console.error('shop acceptOrderCore credit charge error:', chargeErr);
-    return { httpStatus: 500, body: { error: 'Could not charge the store credit' } };
-  }
-  if (!chargedRows || chargedRows.length === 0) {
-    return { httpStatus: 409, body: { error: 'The store credit changed — please retry' } };
-  }
-
-  // Flip the order pending -> accepted (also CAS); roll the charge back on a race.
-  const { data: acceptedRows, error: acceptErr } = await supabase
-    .from('shop_orders')
-    .update({ status: 'accepted', accepted_at: new Date().toISOString() })
-    .eq('id', order.id)
-    .eq('status', 'pending')
-    .select('order_code');
-  if (acceptErr || !acceptedRows || acceptedRows.length === 0) {
-    await supabase
-      .from('merchants')
-      .update({ credit_used: credit.before, status: merchant.status })
-      .eq('id', merchant.id)
-      .eq('credit_used', credit.after);
+  // CAS so two simultaneous accepts cannot both win. Nothing to roll back
+  // now that no money moves here.
+  const { rows: acceptedRows } = await database.query(
+    "UPDATE public.shop_orders SET status='accepted',accepted_at=now() WHERE id=$1 AND status='pending' RETURNING order_code",
+    [order.id],
+  );
+  if (acceptedRows.length === 0) {
     return { httpStatus: 409, body: { error: 'Order is no longer pending' } };
   }
-
-  await supabase.from('merchant_credit_ledger').insert({
-    merchant_id: merchant.id,
-    shop_order_id: order.id,
-    type: 'charge',
-    amount: margin,
-    balance_after: credit.after,
-    note: `Platform markup for order ${order.order_code}`,
-    created_by: actorId,
-  });
 
   logShopEvent({
     eventName: 'merchant_order_accept',
@@ -141,23 +109,9 @@ async function acceptOrderCore({ orderCode, actorId, actorRole }) {
     action: auditAction('shop_order_accepted', actorRole),
     resourceType: 'shop_order',
     resourceId: order.order_code,
-    meta: { margin_charged: margin, credit_used_after: credit.after },
+    // Recorded, not charged: the markup is realised at checkout.
+    meta: { margin_at_checkout: margin },
   });
-
-  if (credit.crossesAlert && !credit.exhausted) {
-    logShopEvent({
-      eventName: 'credit_limit_warning',
-      merchantId: merchant.id,
-      params: { current_usage: credit.after, merchant_id: merchant.id },
-    });
-  }
-  if (credit.exhausted) {
-    logShopEvent({
-      eventName: 'service_suspended',
-      merchantId: merchant.id,
-      params: { final_balance: credit.after, merchant_id: merchant.id },
-    });
-  }
 
   pushShopOrderStatus(order.order_code, { status: 'accepted' });
   pushMerchantFeed(merchant.id, 'order_update', { orderCode: order.order_code, status: 'accepted' });
@@ -180,7 +134,7 @@ async function acceptOrderCore({ orderCode, actorId, actorRole }) {
     body: {
       orderCode: order.order_code,
       status: 'accepted',
-      credit: creditView({ ...merchant, credit_used: credit.after, status: nextStatus }),
+      credit: creditView(merchant),
     },
   };
 }
@@ -195,13 +149,11 @@ async function rejectOrderCore({ orderCode, actorId, actorRole, reason }) {
     return { httpStatus: 409, body: { error: `Order is already ${order.status}` } };
   }
 
-  const { data: rows } = await supabase
-    .from('shop_orders')
-    .update({ status: 'rejected', reject_reason: reason || null })
-    .eq('id', order.id)
-    .eq('status', 'pending')
-    .select('order_code');
-  if (!rows || rows.length === 0) {
+  const { rows } = await database.query(
+    "UPDATE public.shop_orders SET status='rejected',reject_reason=$2 WHERE id=$1 AND status='pending' RETURNING order_code",
+    [order.id,reason || null],
+  );
+  if (rows.length === 0) {
     return { httpStatus: 409, body: { error: 'Order is no longer pending' } };
   }
 
@@ -212,7 +164,13 @@ async function rejectOrderCore({ orderCode, actorId, actorRole, reason }) {
     action: auditAction('shop_order_rejected', actorRole),
     resourceType: 'shop_order',
     resourceId: order.order_code,
-    meta: { reason: reason || null, stock_released: release.released },
+    meta: {
+      reason: reason || null,
+      stock_released: release.released,
+      // A customer can pay before the store ever sees the order, so a
+      // rejection owes a refund just as a cancel does.
+      refund_due: order.payment_status === 'paid',
+    },
   });
   pushShopOrderStatus(order.order_code, { status: 'rejected', rejectReason: reason || null });
   pushMerchantFeed(order.merchant_id, 'order_update', { orderCode: order.order_code, status: 'rejected' });
@@ -224,7 +182,14 @@ async function rejectOrderCore({ orderCode, actorId, actorRole, reason }) {
     shopOrderId: order.id,
   });
 
-  return { httpStatus: 200, body: { orderCode: order.order_code, status: 'rejected' } };
+  return {
+    httpStatus: 200,
+    body: {
+      orderCode: order.order_code,
+      status: 'rejected',
+      refundDue: order.payment_status === 'paid',
+    },
+  };
 }
 
 // The status ladder. Each step declares which statuses it may follow, so an
@@ -249,16 +214,12 @@ async function advanceOrderStatusCore({ orderCode, status, actorId, actorRole })
     };
   }
 
-  const patch = { status };
-  if (step.stamp) patch[step.stamp] = new Date().toISOString();
-
-  const { data: rows, error } = await supabase
-    .from('shop_orders')
-    .update(patch)
-    .eq('id', order.id)
-    .eq('status', order.status)
-    .select('order_code');
-  if (error || !rows || rows.length === 0) {
+  const stampColumn = step.stamp;
+  const statement = stampColumn
+    ? `UPDATE public.shop_orders SET status=$1,${stampColumn}=now() WHERE id=$2 AND status=$3 RETURNING order_code`
+    : 'UPDATE public.shop_orders SET status=$1 WHERE id=$2 AND status=$3 RETURNING order_code';
+  const { rows } = await database.query(statement, [status,order.id,order.status]);
+  if (rows.length === 0) {
     return { httpStatus: 409, body: { error: 'The order status changed — please retry' } };
   }
 
@@ -304,37 +265,71 @@ async function advanceOrderStatusCore({ orderCode, status, actorId, actorRole })
   return { httpStatus: 200, body: { orderCode: order.order_code, status } };
 }
 
-// Cancel (admin/support, or the expiry sweeper). Releases stock. Refunding
-// a paid order is a separate admin action — cancelling does not move money.
-async function cancelOrderCore({ orderCode, actorId, actorRole, reason }) {
+// Cancel — admin/support, the expiry sweeper, or (since the store gained its
+// own cancel button) the merchant itself.
+//
+// Refunding a paid order stays a separate, deliberate admin action: the money
+// went out by card or STC Pay and comes back the same way, by hand. What this
+// DOES guarantee is that the refund cannot be forgotten — the order lands in
+// the admin refund queue (status cancelled + payment_status paid), and the
+// caller is told refundDue so the customer can be told too.
+//
+// `cancelledBy` is 'merchant' | 'admin' | 'customer' | 'system' (0040). The
+// customer's tracking page shows a different message for a store cancelling
+// than for support cancelling, so the actor has to be on the row.
+//
+// `allowedStatuses`, when passed, restricts which statuses this caller may
+// cancel from. The merchant route uses it to stop at handover: once a rider
+// is carrying the order, cancelling is support's call.
+async function cancelOrderCore({
+  orderCode,
+  actorId,
+  actorRole,
+  reason,
+  cancelledBy = 'admin',
+  allowedStatuses = null,
+}) {
   const order = await loadOrderByCode(orderCode);
   if (!order) return { httpStatus: 404, body: { error: 'Order not found' } };
   if (['delivered', 'cancelled', 'rejected'].includes(order.status)) {
     return { httpStatus: 409, body: { error: `Order is already ${order.status}` } };
   }
+  if (allowedStatuses && !allowedStatuses.includes(order.status)) {
+    return {
+      httpStatus: 409,
+      body: {
+        error: `An order that is ${order.status} can only be cancelled by support.`,
+        failure_reason: 'cancel_window_passed',
+      },
+    };
+  }
 
-  const { data: rows } = await supabase
-    .from('shop_orders')
-    .update({ status: 'cancelled', reject_reason: reason || null })
-    .eq('id', order.id)
-    .neq('status', 'cancelled')
-    .select('order_code');
-  if (!rows || rows.length === 0) {
+  const { rows } = await database.query(
+    `UPDATE public.shop_orders SET status='cancelled',reject_reason=$2,cancelled_by=$3,cancelled_at=now()
+     WHERE id=$1 AND status <> 'cancelled' RETURNING order_code`, [order.id,reason || null,cancelledBy]);
+  if (rows.length === 0) {
     return { httpStatus: 409, body: { error: 'The order status changed — please retry' } };
   }
 
   const release = await releaseShopStock(order.id);
+
+  // Nothing to reverse. Accepting no longer charges the markup to the
+  // merchant's credit -- it is collected once, at checkout -- so a cancel has
+  // no credit charge to give back. Left as a no-op rather than deleted
+  // because reverseOrderMargin clamps at zero and would otherwise quietly
+  // draw down a merchant's HISTORICAL balance from before that change, paying
+  // them back for a charge this cancel never made.
+  const creditReversal = { reversed: false, amount: 0 };
 
   // Withdraw any offer still on a rider's screen. Without this the offer
   // stays 'pending' and unexpired: a rider tapping Accept a few seconds
   // after the cancel wins the CAS, claims the delivery on a cancelled order,
   // and the customer gets a "rider assigned" push for an order they were
   // just told was cancelled. The food cancel does this too.
-  await supabase
-    .from('dispatch_offers')
-    .update({ status: 'cancelled', responded_at: new Date().toISOString() })
-    .eq('shop_order_id', order.id)
-    .eq('status', 'pending');
+  await database.query(
+    "UPDATE public.dispatch_offers SET status='cancelled',responded_at=now() WHERE shop_order_id=$1 AND status='pending'",
+    [order.id],
+  );
 
   // Free the rider if one was holding it and had not picked up yet.
   try {
@@ -344,24 +339,45 @@ async function cancelOrderCore({ orderCode, actorId, actorRole, reason }) {
     console.error('cancelOrderCore release delivery error:', err.message || err);
   }
 
+  const refundDue = order.payment_status === 'paid';
+
   logAudit({
     actorId,
     action: auditAction('shop_order_cancelled', actorRole),
     resourceType: 'shop_order',
     resourceId: order.order_code,
-    meta: { reason: reason || null, stock_released: release.released, was: order.status },
+    meta: {
+      reason: reason || null,
+      stock_released: release.released,
+      was: order.status,
+      cancelled_by: cancelledBy,
+      margin_reversed: creditReversal.reversed ? creditReversal.amount : 0,
+      refund_due: refundDue,
+    },
   });
   pushShopOrderStatus(order.order_code, { status: 'cancelled' });
   pushMerchantFeed(order.merchant_id, 'order_update', { orderCode: order.order_code, status: 'cancelled' });
   pingShopAdmin(order.order_code);
   logNotification({
     userId: order.customer_id,
-    type: 'shop_order_cancelled',
+    // A store cancelling is a different message from support cancelling —
+    // the customer is owed an explanation and, if they paid, a refund.
+    type: cancelledBy === 'merchant' ? 'shop_order_cancelled_by_store' : 'shop_order_cancelled',
     code: order.order_code,
     shopOrderId: order.id,
   });
 
-  return { httpStatus: 200, body: { orderCode: order.order_code, status: 'cancelled' } };
+  return {
+    httpStatus: 200,
+    body: {
+      orderCode: order.order_code,
+      status: 'cancelled',
+      // The order now sits in the admin refund queue. Surfaced here so the
+      // person who just cancelled it is told the money still has to move.
+      refundDue,
+      marginReversed: creditReversal.reversed ? creditReversal.amount : 0,
+    },
+  };
 }
 
 module.exports = {

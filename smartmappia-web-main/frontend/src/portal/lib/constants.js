@@ -193,6 +193,89 @@ export function fmtSAR(amount) {
   return `SAR ${Number(amount ?? 0).toFixed(2)}`;
 }
 
+// Merchant-uploaded photos only. Bundled `/products/*.svg` cartoons and
+// missing local `.jpg` paths are not catalogue photography.
+export function liveProductImage(url) {
+  const u = (url || '').trim();
+  if (!u) return '';
+  if (/^https?:\/\//i.test(u)) return u;
+  return '';
+}
+
+// Absolute timestamps are pinned to Riyadh, not the reader's machine: an
+// admin diagnosing an incident from another timezone has to be able to
+// compare what they see here against the server log and a driver's account
+// of when it happened. Pair it with relativeTime() from lib/notifications.js
+// when both "when exactly" and "how long ago" are useful.
+export function formatDateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-GB', {
+    timeZone: 'Asia/Riyadh',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+}
+
+// merchants.badge is snake_case, constrained by the DB to these four values
+// (0015_merchant_homepage_presentation.sql) and echoed by the route whitelist
+// in backend/routes/admin.js. Lives here, in the shared constants module,
+// because the portal discovery rows, the marketing cards and the admin
+// dropdown all render it — an unmapped value shows no badge at all, so a
+// second copy is a badge that silently stops appearing on one surface.
+export const BADGE_LABELS = {
+  top_rated: 'Top Rated',
+  popular: 'Popular',
+  new: 'New',
+  trending: 'Trending',
+};
+
+// --- Delivery fee copy -----------------------------------------------
+//
+// The base fee is a FLOOR, never the final price: the server adds
+// surchargePerKm for every km past freeRadiusKm (backend
+// lib/deliveryPricing.js), and no discovery screen knows the customer's
+// address, so no discovery screen can compute the real number.
+//
+// Both helpers return null rather than a fallback string when the terms are
+// missing or zero. That is deliberate and is the bug they exist to fix:
+// "Free delivery" used to be rendered whenever the fee was absent — a
+// commitment we do not make, shown most often exactly when the request had
+// failed and we knew nothing at all. A missing fee must render nothing.
+//
+// `terms` is the `delivery` object the discovery endpoints return; the bare
+// `deliveryFee` number from an older response is accepted too so a cached
+// bundle degrades to "From SAR 10" instead of throwing.
+function deliveryBaseFee(terms) {
+  const fee = Number(terms && typeof terms === 'object' ? terms.baseFee : terms);
+  return Number.isFinite(fee) && fee > 0 ? fee : null;
+}
+
+export function deliveryFeeFromLabel(terms) {
+  const fee = deliveryBaseFee(terms);
+  return fee == null ? null : `From ${fmtSAR(fee)}`;
+}
+
+// The rule in one line, for the page header rather than every card.
+export function deliveryFeeNote(terms) {
+  const fee = deliveryBaseFee(terms);
+  if (fee == null || !terms || typeof terms !== 'object') return null;
+  const { freeRadiusKm, surchargePerKm } = terms;
+  if (!Number.isFinite(Number(freeRadiusKm)) || !Number.isFinite(Number(surchargePerKm))) {
+    return null;
+  }
+  return (
+    `${fmtSAR(fee)} delivery within ${freeRadiusKm} km, ` +
+    `then ${fmtSAR(surchargePerKm)} per km`
+  );
+}
+
 // Human-friendly labels + colors for food order statuses.
 export const FOOD_ORDER_STATUS = {
   pending: { label: 'Pending', tone: 'amber' },
@@ -222,18 +305,28 @@ export function foodPaymentMeta(status) {
 
 // The fulfillment ladder shown on the tracking stepper. `desc` is the
 // notification-style line shown under the currently active step.
+// The customer-visible ladder.
+//
+// 'rider_to_restaurant' is NOT an order status — the order sits at 'ready'
+// throughout it. It is derived from the delivery row (status 'assigned',
+// i.e. a rider has the job but has not collected the food yet), because
+// "waiting for a rider" and "a named rider is four minutes from the
+// restaurant" feel completely different to someone watching the page, and
+// the data to tell them apart was already there unused.
+// See trackStepIndex() below for how the two sources are merged.
 export const FOOD_TRACK_STEPS = [
   { id: 'pending', label: 'Order placed', desc: 'Waiting for the restaurant to confirm your order.' },
   { id: 'accepted', label: 'Confirmed', desc: 'The restaurant confirmed your order.' },
   { id: 'preparing', label: 'Preparing', desc: 'The restaurant is preparing your order.' },
   { id: 'ready', label: 'Ready', desc: 'Your order is ready and waiting for the rider.' },
-  { id: 'out_for_delivery', label: 'Out for delivery', desc: 'Your rider picked up the order and is on the way to you.' },
+  { id: 'rider_to_restaurant', label: 'Rider on the way to the restaurant', desc: 'Your rider is heading to the restaurant to collect your order.' },
+  { id: 'out_for_delivery', label: 'Picked up — heading to you', desc: 'Your rider has your order and is on the way.' },
   { id: 'delivered', label: 'Delivered', desc: 'Enjoy your meal.' },
 ];
 
 export const FOOD_PAYMENT_METHODS = {
   stcpay: 'STC Pay',
-  tap: 'Card (Tap)',
+  tap: 'Card',
   cash: 'Cash on delivery',
 };
 
@@ -265,20 +358,70 @@ export function shopStatusMeta(status) {
 export const shopPaymentMeta = foodPaymentMeta;
 
 // The fulfillment ladder shown on the tracking stepper.
+// Same shape and same derived rider step as FOOD_TRACK_STEPS above.
 export const SHOP_TRACK_STEPS = [
   { id: 'pending', label: 'Order placed', desc: 'Waiting for the store to confirm your order.' },
   { id: 'accepted', label: 'Confirmed', desc: 'The store confirmed your order.' },
   { id: 'packing', label: 'Packing', desc: 'The store is packing your items.' },
   { id: 'ready', label: 'Ready', desc: 'Your order is packed and waiting for the rider.' },
-  { id: 'out_for_delivery', label: 'Out for delivery', desc: 'Your rider picked up the order and is on the way to you.' },
+  { id: 'rider_to_restaurant', label: 'Rider on the way to the store', desc: 'Your rider is heading to the store to collect your order.' },
+  { id: 'out_for_delivery', label: 'Picked up — heading to you', desc: 'Your rider has your order and is on the way.' },
   { id: 'delivered', label: 'Delivered', desc: 'Thanks for shopping with Smart Mappia.' },
 ];
 
+// Where the stepper's highlight sits, merging the order status with the
+// delivery row.
+//
+// The order status alone cannot express "a rider is collecting it": food
+// and shop both stay at 'ready' from the moment they are packed until the
+// rider physically picks up, however long that takes. deliveryStatus
+// 'assigned' is exactly that window, so it promotes the ladder one rung.
+//
+// Returns -1 for an unknown status, which the steppers already render as
+// "nothing highlighted" rather than crashing.
+export function trackStepIndex(steps, orderStatus, deliveryStatus) {
+  if (orderStatus === 'ready' && deliveryStatus === 'assigned') {
+    return steps.findIndex((s) => s.id === 'rider_to_restaurant');
+  }
+  return steps.findIndex((s) => s.id === orderStatus);
+}
+
 export const SHOP_PAYMENT_METHODS = {
   stcpay: 'STC Pay',
-  tap: 'Card (Tap)',
+  tap: 'Card',
   cash: 'Cash on delivery',
 };
+
+// --- Saved cards -----------------------------------------------------
+// Brands we know how to name. Anything else renders as a plain "Card"
+// rather than echoing a raw gateway string at the customer.
+export const CARD_BRANDS = {
+  visa: 'Visa',
+  mastercard: 'Mastercard',
+  mada: 'mada',
+  amex: 'Amex',
+  american_express: 'Amex',
+  unionpay: 'UnionPay',
+};
+
+export function cardBrandLabel(brand) {
+  return CARD_BRANDS[String(brand || '').toLowerCase()] || 'Card';
+}
+
+// "08/29". Returns '' when the gateway gave us no expiry rather than
+// rendering "undefined/undefined".
+export function cardExpiryLabel(method) {
+  if (!method || !method.exp_month || !method.exp_year) return '';
+  return `${String(method.exp_month).padStart(2, '0')}/${String(method.exp_year).slice(-2)}`;
+}
+
+export function savedCardLabel(method) {
+  if (!method) return '';
+  const parts = [cardBrandLabel(method.brand)];
+  if (method.last4) parts.push(`•••• ${method.last4}`);
+  const expiry = cardExpiryLabel(method);
+  return expiry ? `${parts.join(' ')} · ${expiry}` : parts.join(' ');
+}
 
 // Stock is never exposed as a number to customers — the API sends a band
 // instead, because an exact count polled over time reveals a store's sales

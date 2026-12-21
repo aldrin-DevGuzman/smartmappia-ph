@@ -8,7 +8,7 @@ function toRad(deg) {
   return (deg * Math.PI) / 180;
 }
 
-// Great-circle distance in kilometres between two {lat,lng} points.
+// Great-circle distance in km.
 function haversineKm(a, b) {
   if (a == null || b == null) return null;
   if (a.lat == null || a.lng == null || b.lat == null || b.lng == null) return null;
@@ -22,7 +22,6 @@ function haversineKm(a, b) {
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-// Rough ETA in minutes from a distance, assuming an average city speed.
 function etaMinutes(distanceKm, avgSpeedKmh = 30) {
   if (distanceKm == null) return null;
   const speed = avgSpeedKmh > 0 ? avgSpeedKmh : 30;
@@ -36,4 +35,31 @@ function distanceMeters(a, b) {
   return km == null ? null : km * 1000;
 }
 
-module.exports = { haversineKm, etaMinutes, distanceMeters };
+// A Mapbox reverse geocode (Geocoding v5) returns several candidates for one
+// point. Prefer a real street address (place_type "address"), else the first
+// feature. On an address feature, `text` is the street name and `address` the
+// house number — when either is missing the customer fills it in, which is
+// common in KSA.
+function placeFromMapboxReverse(features, lat, lng) {
+  const list = Array.isArray(features) ? features : [];
+  const is = (f, type) => (f.place_type || []).includes(type);
+  const top = list.find((f) => is(f, 'address')) || list[0];
+  if (!top) return null;
+
+  const ctx = Array.isArray(top.context) ? top.context : [];
+  const ctxText = (prefix) =>
+    (ctx.find((c) => String((c && c.id) || '').startsWith(prefix)) || {}).text || '';
+  const c = top.center || (top.geometry && top.geometry.coordinates) || [];
+  return {
+    id: String((top.properties && top.properties.mapbox_id) || `${lat},${lng}`),
+    name: (top.place_name || top.text || '').split(',')[0] || 'Selected location',
+    address: top.place_name || '',
+    lat: Number.isFinite(Number(c[1])) ? Number(c[1]) : lat,
+    lng: Number.isFinite(Number(c[0])) ? Number(c[0]) : lng,
+    type: (top.place_type && top.place_type[0]) || 'place',
+    street: top.text && is(top, 'address') ? top.text : ctxText('street'),
+    buildingNumber: top.address || '',
+  };
+}
+
+module.exports = { haversineKm, etaMinutes, distanceMeters, placeFromMapboxReverse };

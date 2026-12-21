@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------
-// Supabase Realtime — server-side broadcast.
+// Application-owned realtime — server-side broadcast to the dedicated service.
 //
 // Passengers book as guests (no Supabase auth), so postgres_changes can't
 // safely reach them without leaking internal ids. Instead the server PUSHES
-// Broadcast messages over Supabase's stateless HTTP API. The frontend uses
-// an anon client only to SUBSCRIBE. Channels are keyed by public data:
+// Broadcast messages over its internal HTTP API. The API authorizes each SSE
+// subscriber before proxying the stream. Redis fans events across instances.
 //
 //   booking-<bookingCode>  -> one passenger watching their own booking
 //   drivers-available      -> shared feed of new / taken ride requests
@@ -13,19 +13,24 @@
 // Every payload contains ONLY safe fields (never the booking UUID).
 // Failures are swallowed: realtime is a nicety, never blocks the request.
 // ---------------------------------------------------------------------
-const url = process.env.SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const url = process.env.REALTIME_INTERNAL_URL || 'http://realtime:4100';
+const key = process.env.REALTIME_PUBLISH_TOKEN || '';
+const { fetchWithTimeout } = require('./httpTimeout');
 
 async function broadcast(topic, event, payload) {
   try {
-    const res = await fetch(`${url}/realtime/v1/api/broadcast`, {
+    // 3s. The header above promises realtime never blocks the request, and
+    // that was true for ERRORS but not for LATENCY -- these calls are
+    // awaited from inside the dispatch loop and the order controllers, so a
+    // hanging broadcast endpoint was blocking order acceptance itself.
+    if (!key) throw new Error('REALTIME_PUBLISH_TOKEN is not configured');
+    const res = await fetchWithTimeout(3000)(`${url}/publish`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        apikey: key,
         Authorization: `Bearer ${key}`,
       },
-      body: JSON.stringify({ messages: [{ topic, event, payload }] }),
+      body: JSON.stringify({ topic, event, payload }),
     });
     if (!res.ok) {
       console.error('realtime broadcast failed:', res.status, await res.text());
@@ -35,28 +40,29 @@ async function broadcast(topic, event, payload) {
   }
 }
 
-// Notify the passenger watching a single booking.
 function pushBookingStatus(code, payload) {
   return broadcast(`booking-${code}`, 'status', payload);
 }
 
 // A newly-verified booking becomes available for any driver to accept.
-function announceAvailableRide(ride) {
+// Carries NO data: this topic is joinable by anyone with the anon key.
+function announceAvailableRide() {
   return Promise.all([
-    broadcast('drivers-available', 'new_request', ride),
-    broadcast('admin-bookings', 'changed', { bookingCode: ride.bookingCode }),
+    broadcast('drivers-available', 'new_request', {}),
+    broadcast('admin-bookings', 'changed', {}),
   ]);
 }
 
 // A booking was claimed (or cancelled) — remove it from the open feed.
-function announceRequestTaken(code) {
+// Also carries nothing: a booking code is enough to read the passenger's
+// phone number off the public tracking endpoint.
+function announceRequestTaken() {
   return Promise.all([
-    broadcast('drivers-available', 'request_taken', { bookingCode: code }),
-    broadcast('admin-bookings', 'changed', { bookingCode: code }),
+    broadcast('drivers-available', 'request_taken', {}),
+    broadcast('admin-bookings', 'changed', {}),
   ]);
 }
 
-// Generic "something changed on this booking" ping for the admin dashboard.
 function pingAdmin(code) {
   return broadcast('admin-bookings', 'changed', { bookingCode: code });
 }
@@ -68,7 +74,6 @@ function pingAdmin(code) {
 // Payloads carry only safe public fields (order code, statuses) — never
 // internal UUIDs of other parties or money internals beyond the order's own.
 
-// Notify the customer watching one food order.
 function pushFoodOrderStatus(orderCode, payload) {
   return broadcast(`fd-order-${orderCode}`, 'status', payload);
 }
@@ -78,7 +83,6 @@ function pushMerchantFeed(merchantId, event, payload) {
   return broadcast(`merchant-${merchantId}`, event, payload);
 }
 
-// Generic "something changed" ping for the admin Food tab.
 function pingFoodAdmin(orderCode) {
   return broadcast('admin-food', 'changed', { orderCode });
 }
@@ -92,12 +96,10 @@ function pingFoodAdmin(orderCode) {
 // Same payload discipline as food: order code and statuses only, never
 // internal UUIDs of other parties and never margin data.
 
-// Notify the customer watching one shop order.
 function pushShopOrderStatus(orderCode, payload) {
   return broadcast(`shop-order-${orderCode}`, 'status', payload);
 }
 
-// Generic "something changed" ping for the admin Shop tab.
 function pingShopAdmin(orderCode) {
   return broadcast('admin-shop', 'changed', { orderCode });
 }

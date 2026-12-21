@@ -6,12 +6,10 @@ import Services from "./sections/Services";
 import VideoShowcase from "./sections/VideoShowcase";
 import PromoBanners from "./sections/PromoBanners";
 import HowItWorks from "./sections/HowItWorks";
-import Restaurants from "./sections/Restaurants";
 import SponsoredReel from "./sections/SponsoredReel";
-import Shop from "./sections/Shop";
-import PickDrop from "./sections/PickDrop";
 import FAQ from "./sections/FAQ";
 import Footer from "./sections/Footer";
+import PopularNearYou from "./sections/PopularNearYou";
 
 function App() {
   return (
@@ -20,16 +18,16 @@ function App() {
 
       <main>
         <Hero />
-        <AboutUs />
-        <Services />
-        <PromoBanners />
-        <VideoShowcase />
-        <HowItWorks />
-        <Restaurants />
-        <SponsoredReel />
-        <Shop />
-        <PickDrop />
-        <FAQ />
+        <div className="hidden 2xl:block">
+          <PopularNearYou />
+          <Services />
+          <PromoBanners />
+          <VideoShowcase />
+          <HowItWorks />
+          <SponsoredReel />
+          <AboutUs />
+          <FAQ />
+        </div>
         <Footer />
       </main>
     </div>

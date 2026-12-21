@@ -7,8 +7,11 @@
 // ---------------------------------------------------------------------
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Phone, MessageCircle, ShoppingBag, MapPin } from 'lucide-react';
+import { Phone, MessageCircle, ShoppingBag, MapPin, Clock } from 'lucide-react';
 import { api } from '../lib/api';
+import useReturnedCharge from '../lib/useReturnedCharge';
+import { formatAddressDetail } from '../lib/address';
+import { notifyMerchantCancelled } from '../lib/notify';
 import { bearingDeg } from '../lib/geo';
 import { useBroadcast } from '../lib/useBroadcast';
 import {
@@ -16,6 +19,7 @@ import {
   shopStatusMeta,
   shopPaymentMeta,
   SHOP_TRACK_STEPS,
+  trackStepIndex,
   SHOP_PAYMENT_METHODS,
   TONE_CLASSES,
 } from '../lib/constants';
@@ -28,8 +32,8 @@ import PaymentPanel from '../food/PaymentPanel';
 const POLL_MS = 8000;
 const TERMINAL = ['delivered', 'cancelled', 'rejected'];
 
-function StatusStepper({ status }) {
-  const activeIndex = SHOP_TRACK_STEPS.findIndex((s) => s.id === status);
+function StatusStepper({ status, deliveryStatus }) {
+  const activeIndex = trackStepIndex(SHOP_TRACK_STEPS, status, deliveryStatus);
   return (
     <ol className="space-y-3">
       {SHOP_TRACK_STEPS.map((step, i) => {
@@ -89,6 +93,10 @@ export default function ShopTrackPage() {
       .catch((e) => setError(e.message));
   }, [code]);
 
+  // Back from Tap's hosted page: confirm the charge directly rather than
+  // waiting on a webhook that may never arrive. No-op on every other visit.
+  useReturnedCharge(load);
+
   useEffect(load, [load]);
 
   // Bearing derived from two consecutive fixes — the fallback for devices with
@@ -105,6 +113,26 @@ export default function ShopTrackPage() {
   }, [riderLive?.lat, riderLive?.lng]);
 
   const heading = riderLive?.heading ?? riderHeading;
+
+  // The store withdrew an order it had already accepted. Announced once — the
+  // ref, not the status, is what stops the 8 s poll re-firing the modal — and
+  // then left as a banner below so it survives the dismissal.
+  const cancelAnnounced = useRef(false);
+  // Not named `order`: the render body destructures that name out of `data`
+  // further down, once it is known to be loaded.
+  const loadedOrder = data?.order;
+  useEffect(() => {
+    const o = loadedOrder;
+    if (!o || o.status !== 'cancelled' || o.cancelled_by !== 'merchant') return;
+    if (cancelAnnounced.current) return;
+    cancelAnnounced.current = true;
+    notifyMerchantCancelled({
+      noun: 'store',
+      reason: o.reject_reason,
+      // Only when money was actually taken. Cash was never collected.
+      refundLabel: o.payment_status === 'paid' ? fmtSAR(o.total) : null,
+    });
+  }, [loadedOrder]);
 
   const status = data?.order?.status;
   const realtimeEnabled = !!status && !TERMINAL.includes(status);
@@ -189,7 +217,14 @@ export default function ShopTrackPage() {
   const storePoint = store?.lat != null ? { lat: store.lat, lng: store.lng } : null;
   // Route the leg the rider is actually on: to the store before pickup, to the
   // customer after it. Before a rider is assigned, show store -> customer.
-  const pickedUp = order.status === 'out_for_delivery';
+  // The delivery row is the finer signal — 'assigned' means a rider has the
+  // job but has not collected yet, while the order still reads 'ready'.
+  const deliveryStatus = data?.delivery?.status ?? data?.rider?.status ?? null;
+  const pickedUp = order.status === 'out_for_delivery' || deliveryStatus === 'picked_up';
+  // Once the rider physically has the order, their live ETA is the honest
+  // number; before that the server's floored band covers the packing stage.
+  const liveRiderEta = riderLive?.etaMinutes ?? rider?.etaMinutes ?? null;
+  const etaLabel = pickedUp && liveRiderEta != null ? `${liveRiderEta} min` : (data?.eta?.label ?? null);
   const routeFrom = riderLive ? { lat: riderLive.lat, lng: riderLive.lng } : storePoint;
   const routeTo = riderLive && !pickedUp ? storePoint : dropoff;
 
@@ -219,6 +254,44 @@ export default function ShopTrackPage() {
         </div>
       )}
 
+      {/* Survives dismissing the modal above — a customer who closes it should
+          still be able to find out what happened and what is owed. */}
+      {order.status === 'cancelled' && (
+        <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+          <p className="font-bold">
+            {order.cancelled_by === 'merchant'
+              ? 'The store cancelled this order'
+              : 'This order was cancelled'}
+          </p>
+          {order.reject_reason && <p className="mt-1 font-medium">{order.reject_reason}</p>}
+          {order.payment_status === 'paid' && (
+            <p className="mt-1 font-medium">
+              Your payment of {fmtSAR(order.total)} will be refunded — usually within a few hours,
+              and up to one working day.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* ETA hero — the real Google driving time, floored at 45 minutes to
+          cover the packing stage a routing API cannot see. Once the rider
+          has the order their own live ETA is the honest number. */}
+      {etaLabel && (
+        <Card className="p-5 mb-4 bg-gradient-to-br from-brand-orange/10 to-white">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-3xl font-black text-brand-black leading-none tabular-nums">{etaLabel}</p>
+              <p className="text-sm font-bold text-brand-dark mt-2">
+                {pickedUp ? 'Your rider is heading to you' : 'Estimated arrival'}
+              </p>
+            </div>
+            <div className="w-14 h-14 rounded-full bg-white shadow-sm flex items-center justify-center shrink-0">
+              <Clock className="w-7 h-7 text-brand-orange" />
+            </div>
+          </div>
+        </Card>
+      )}
+
       {awaitingOnlinePayment && (
         <div className="mb-4">
           <PaymentPanel code={order.order_code} vertical="shop" onPaid={load} />
@@ -239,7 +312,7 @@ export default function ShopTrackPage() {
       )}
 
       <Card className="p-4 mb-4">
-        <StatusStepper status={order.status} />
+        <StatusStepper status={order.status} deliveryStatus={deliveryStatus} />
       </Card>
 
       {rider && (
@@ -266,11 +339,38 @@ export default function ShopTrackPage() {
         </Card>
       )}
 
+      {/* Where it is coming FROM. The API has always returned the store's
+          address; only the food tracking page rendered it. */}
+      {store && (
+        <Card className="p-4 mb-4 flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-brand-orange/15 to-brand-red/10 flex items-center justify-center overflow-hidden shrink-0">
+            {store.logo_url ? (
+              <img src={store.logo_url} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <ShoppingBag className="w-5 h-5 text-brand-orange/60" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs text-brand-grey">Collecting from</p>
+            <p className="font-bold text-brand-dark truncate">{store.name}</p>
+            {store.address && (
+              <p className="text-xs text-brand-grey truncate flex items-center gap-1">
+                <MapPin className="w-3 h-3 shrink-0" /> {store.address}
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
+
       <Card className="p-4 mb-4">
         <p className="text-xs text-brand-grey mb-2">Delivering to</p>
         <p className="text-sm font-medium text-brand-dark flex gap-2">
           <MapPin className="w-4 h-4 shrink-0 mt-0.5 text-brand-grey" />
-          {order.delivery_address}
+          {formatAddressDetail({
+            street: order.delivery_street,
+            building: order.delivery_building,
+            address: order.delivery_address,
+          })}
         </p>
         <div className="mt-3">
           <EditableContact
@@ -312,10 +412,32 @@ export default function ShopTrackPage() {
             <span className="text-brand-grey">Subtotal</span>
             <span className="font-bold">{fmtSAR(order.subtotal)}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-brand-grey">Delivery</span>
-            <span className="font-bold">{fmtSAR(order.delivery_fee)}</span>
-          </div>
+          {/* delivery_fee INCLUDES the surcharge, so the base line is the
+              difference — the two must add up to what was charged. */}
+          {Number(order.delivery_surcharge) > 0 ? (
+            <>
+              <div className="flex justify-between">
+                <span className="text-brand-grey">Delivery</span>
+                <span className="font-bold">
+                  {fmtSAR(Number(order.delivery_fee) - Number(order.delivery_surcharge))}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-brand-grey">
+                  Distance surcharge
+                  {order.distance_km != null && (
+                    <span className="text-brand-grey/70"> ({order.distance_km} km)</span>
+                  )}
+                </span>
+                <span className="font-bold">{fmtSAR(order.delivery_surcharge)}</span>
+              </div>
+            </>
+          ) : (
+            <div className="flex justify-between">
+              <span className="text-brand-grey">Delivery</span>
+              <span className="font-bold">{fmtSAR(order.delivery_fee)}</span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span className="text-brand-grey">VAT ({Math.round((order.vat_rate || 0) * 100)}%)</span>
             <span className="font-bold">{fmtSAR(order.vat_amount)}</span>

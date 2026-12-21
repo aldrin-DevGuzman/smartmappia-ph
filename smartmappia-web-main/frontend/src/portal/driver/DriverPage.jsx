@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------
 
-// Driver portal (Grab-style). Identity comes from the signed-in Supabase
+// Driver portal (Grab-style). Identity comes from the signed-in API
 
 // session; a driver must be admin-approved before they can go online.
 
@@ -46,13 +46,14 @@ import { useGeolocation, haversineKm, etaMinutes, movementFrom, bearingDeg, pars
 
 import { useBroadcast } from '../lib/useBroadcast';
 
-import { realtimeEnabled } from '../lib/supabaseClient';
+import { realtimeEnabled } from '../lib/gatewayClient';
 
 import DriverVerification from './DriverVerification';
 
 import DriverDispatch from './DriverDispatch';
 
 import { whatsappLink, googleMapsNavLink } from '../lib/constants';
+import { formatAddressDetail } from '../lib/address';
 import { notifyAlert } from '../lib/notify';
 
 import { PortalShell, Card, Badge, Spinner, btnPrimary } from '../components/ui';
@@ -190,11 +191,25 @@ function normRide(r) {
 
     pickupAddress,
 
+    // What the driver reads on screen: building/street first, then the
+    // geocoded address. Navigation still uses the coords, never this string.
+    pickupDisplay: formatAddressDetail({
+      street: r.pickupStreet || r.pickup_street,
+      building: r.pickupBuilding || r.pickup_building,
+      address: pickupAddress,
+    }),
+
     pickupLat: pickupCoords?.lat ?? null,
 
     pickupLng: pickupCoords?.lng ?? null,
 
     dropoffAddress,
+
+    dropoffDisplay: formatAddressDetail({
+      street: r.dropoffStreet || r.dropoff_street,
+      building: r.dropoffBuilding || r.dropoff_building,
+      address: dropoffAddress,
+    }),
 
     dropoffLat: dropoffCoords?.lat ?? null,
 
@@ -539,7 +554,7 @@ function ActiveRidePanel({ ride, here, busyCode, onAdvance, onCancel }) {
 
               <div className="text-[10px] font-bold text-brand-grey uppercase mb-0.5">Pickup · Client</div>
 
-              <div className="text-sm font-semibold text-brand-dark leading-snug">{ride.pickupAddress}</div>
+              <div className="text-sm font-semibold text-brand-dark leading-snug">{ride.pickupDisplay}</div>
 
             </div>
 
@@ -557,7 +572,7 @@ function ActiveRidePanel({ ride, here, busyCode, onAdvance, onCancel }) {
 
               <div className="text-[10px] font-bold text-brand-grey uppercase mb-0.5">Drop-off</div>
 
-              <div className="text-sm font-semibold text-brand-dark leading-snug">{ride.dropoffAddress}</div>
+              <div className="text-sm font-semibold text-brand-dark leading-snug">{ride.dropoffDisplay}</div>
 
             </div>
 
@@ -722,7 +737,7 @@ function RequestCard({ ride, dist, busyCode, onAccept }) {
 
           <MapPin className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
 
-          <span className="line-clamp-2 leading-snug">{ride.pickupAddress}</span>
+          <span className="line-clamp-2 leading-snug">{ride.pickupDisplay}</span>
 
         </div>
 
@@ -730,7 +745,7 @@ function RequestCard({ ride, dist, busyCode, onAccept }) {
 
           <Flag className="w-4 h-4 text-brand-dark shrink-0 mt-0.5" />
 
-          <span className="line-clamp-1">{ride.dropoffAddress}</span>
+          <span className="line-clamp-1">{ride.dropoffDisplay}</span>
 
         </div>
 
@@ -1008,22 +1023,19 @@ export default function DriverPage() {
 
     {
 
-      new_request: (payload) => {
-
-        const r = normRide(payload);
-
-        setAvailable((list) => {
-          if (list.some((x) => x.bookingCode === r.bookingCode)) return list;
-          notifyAlert('New ride request nearby', { icon: 'info' });
-          return [...list, r];
-        });
-
+      // Both handlers refetch instead of rendering the broadcast payload.
+      // `drivers-available` is joinable by anyone holding the anon key, which
+      // ships in the bundle and the APK, so the payload now carries nothing:
+      // it used to include both addresses, both coordinate pairs, the fare
+      // and the booking code. loadAvailable() goes through the authenticated
+      // endpoint, so the same data arrives -- just to drivers only.
+      new_request: () => {
+        notifyAlert('New ride request nearby', { icon: 'info' });
+        loadAvailable();
       },
 
-      request_taken: (payload) => {
-
-        setAvailable((list) => list.filter((x) => x.bookingCode !== payload.bookingCode));
-
+      request_taken: () => {
+        loadAvailable();
       },
 
     },
@@ -1396,8 +1408,6 @@ export default function DriverPage() {
 
         <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 lg:items-start">
 
-          {/* Map — hero column */}
-
           <div className="flex-1 min-w-0 space-y-3 lg:sticky lg:top-20">
 
             <div className="relative driver-map-frame rounded-3xl overflow-hidden border border-brand-border/50 bg-white">
@@ -1486,9 +1496,6 @@ export default function DriverPage() {
 
           </div>
 
-
-
-          {/* Side panel */}
 
           <div className="lg:w-[400px] shrink-0 space-y-4">
 
@@ -1631,5 +1638,3 @@ export default function DriverPage() {
   );
 
 }
-
-

@@ -1,9 +1,30 @@
 const express = require('express');
 const router = express.Router();
-const { requireMerchantVertical } = require('../middleware/auth');
+const { requireMerchantVertical, requireMerchant } = require('../middleware/auth');
 const { validateBody } = require('../lib/validate');
 const merchant = require('../controllers/merchantController');
 const merchantOrders = require('../controllers/merchantOrdersController');
+const hours = require('../controllers/merchantHoursController');
+const merchantRepository = require('../repositories/merchantRepository');
+const database = require('../lib/database/pool');
+
+// Resolve ownership from the authenticated session, never a supplied merchant id.
+router.get('/catalog-review', requireMerchant, async (req, res) => {
+  try {
+    const owned = await merchantRepository.getByOwner(req.merchantOwnerId);
+    if (!owned) return res.status(404).json({ error: 'No business profile is linked to this account' });
+    const { rows } = await database.query(
+      `SELECT source_key,name,category,image_url,review FROM catalog_import_entries
+       WHERE merchant_id=$1 AND status='draft' ORDER BY category,name`, [owned.id]);
+    const table = owned.vertical === 'shop' ? 'products' : 'menu_items';
+    const totals = await database.query(
+      `SELECT count(*)::int total,count(*) FILTER(WHERE is_available)::int available FROM ${table} WHERE merchant_id=$1`, [owned.id]);
+    return res.json({ merchant: owned.name, ...totals.rows[0], draftCount: rows.length, drafts: rows });
+  } catch (error) {
+    console.error('catalog review:', error.message);
+    return res.status(500).json({ error: 'Could not load catalog review' });
+  }
+});
 
 const BUSINESS_FIELDS = {
   name: { type: 'string', required: true, maxLength: 120 },
@@ -11,6 +32,8 @@ const BUSINESS_FIELDS = {
   description: { type: 'string', maxLength: 1000, nullable: true },
   logo_url: { type: 'string', maxLength: 500, nullable: true },
   address: { type: 'string', maxLength: 500, nullable: true },
+  street: { type: 'string', maxLength: 200, nullable: true },
+  building_number: { type: 'string', maxLength: 100, nullable: true },
   // Location is mandatory: absent keys are fine on a partial PATCH, but an
   // explicit null (clearing the pin) is rejected. See updateProfile.
   lat: { type: 'number', min: -90, max: 90 },
@@ -34,6 +57,29 @@ const ITEM_FIELDS = {
   // Drink sizes: validated field-by-field in lib/foodSizes.
   size_options: { type: 'array', itemType: 'object', maxItems: 6, nullable: true },
 };
+
+// Vertical-agnostic endpoint for admin vertical selection and portal auto-detection.
+// Returns the merchant's vertical without enforcing it — admins can access any vertical.
+router.get('/me', requireMerchant, async (req, res) => {
+  try {
+    const data = await merchantRepository.getByOwner(req.merchantOwnerId);
+    if (!data) {
+      return res.status(404).json({ error: 'No business profile is linked to this account' });
+    }
+    return res.json({
+      merchant: {
+        id: data.id,
+        name: data.name,
+        vertical: data.vertical || 'food',
+        isActive: data.is_active,
+        status: data.status,
+      },
+    });
+  } catch (err) {
+    console.error('merchant /me error:', err);
+    return res.status(500).json({ error: 'Unexpected server error' });
+  }
+});
 
 // Vertical-scoped, mirroring routes/merchantShop.js. Without this a STORE
 // owner could drive the restaurant portal against their own merchant row and
@@ -76,6 +122,23 @@ router.post(
   }),
   merchant.confirmMenuItemImageUpload
 );
+// --- Opening hours + "closed now" (0038) ---
+// The merchant id comes from the session, never the request, so a restaurant
+// can only ever change its own. Kept OUT of the profile PATCH whitelist
+// above: accepting_orders sits next to is_active on merchants, and that
+// whitelist exists to stop a merchant listing itself.
+router.get('/hours', hours.ownerGetHours);
+router.put(
+  '/hours',
+  validateBody({ hours: { type: 'array', itemType: 'object', maxItems: 50, required: true } }),
+  hours.ownerSetHours
+);
+router.patch(
+  '/accepting-orders',
+  validateBody({ accepting_orders: { type: 'boolean', required: true } }),
+  hours.ownerSetAccepting
+);
+
 router.get('/analytics', merchant.getAnalytics);
 
 router.get('/menu', merchant.getMenu);
@@ -114,6 +177,15 @@ router.patch(
   '/orders/:code/status',
   validateBody({ status: { type: 'string', required: true, enum: ['preparing', 'ready'] } }),
   merchantOrders.advanceStatus
+);
+// Withdraw an order the restaurant already accepted. `reason` is REQUIRED
+// here where the admin route leaves it optional: the customer is shown this
+// sentence verbatim, and "cancelled, no reason given" is the message this
+// endpoint exists to avoid.
+router.post(
+  '/orders/:code/cancel',
+  validateBody({ reason: { type: 'string', required: true, maxLength: 300 } }),
+  merchantOrders.cancelOrder
 );
 
 module.exports = router;

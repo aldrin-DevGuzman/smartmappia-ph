@@ -9,7 +9,12 @@ import { LogIn, Mail, ArrowLeft, MapPin, Package, Utensils } from 'lucide-react'
 import { useAuth } from '../lib/AuthProvider';
 import { roleHome } from '../lib/constants';
 import { Field, btnPrimary, Spinner } from '../components/ui';
+
+import { Capacitor } from '@capacitor/core';
+import MobileLoginScreen from './mobile/screens/LoginScreen';
 import PasswordInput from '../components/PasswordInput';
+import { getAuthErrorMessage } from './mobile/authErrorMessages';
+import { getEmailError, getRequiredError, isClean } from '../lib/fieldValidation';
 
 const features = [
   { icon: Utensils, text: 'Order food from 500+ restaurants' },
@@ -26,11 +31,16 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = params.get('next') || '/';
-
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  // mobile-only error state, kept separate from the web `error` banner above
+  const [showPassword, setShowPassword] = useState(false);
+  const [mobileFieldErrors, setMobileFieldErrors] = useState({});
+  const [mobileBannerError, setMobileBannerError] = useState(null);
 
   // Already signed in? Don't show the form — send them to their home/dashboard.
   // (Also handles the post-login redirect once the profile/role loads.)
@@ -38,7 +48,7 @@ export default function LoginPage() {
     if (session && role) navigate(roleHome(role, next), { replace: true });
   }, [session, role, next, navigate]);
 
-  // Supabase login succeeded but /api/auth/sync failed (often missing DB migration).
+  // API login succeeded but /api/auth/sync failed (often a missing DB migration).
   useEffect(() => {
     if (session && !profileLoading && profileError) {
       setError(profileError);
@@ -47,21 +57,62 @@ export default function LoginPage() {
   }, [session, profileLoading, profileError]);
 
   async function submit(e) {
-    e.preventDefault();
-    setError(null);
-    setBusy(true);
-    try {
-      await signIn(email.trim(), password);
-      // The effect above redirects once the role is known.
-    } catch (err) {
-      setError(err.message);
-      setBusy(false);
-    }
+  e.preventDefault();
+  setError(null);
+  setFieldErrors({});
+  setMobileFieldErrors({});
+  setMobileBannerError(null);
+
+  // Validate before the request, not after: an empty password or a malformed
+  // address never needed a round trip to be known wrong, and going through
+  // signIn() for it burns an authentication rate-limit slot per keystroke-fix.
+  const invalid = {
+    email: getEmailError(email),
+    password: getRequiredError(password, 'Password'),
+  };
+  if (!isClean(invalid)) {
+    if (Capacitor.isNativePlatform()) setMobileFieldErrors(invalid);
+    else setFieldErrors(invalid);
+    return;
   }
 
+  setBusy(true);
+  try {
+    await signIn(email.trim(), password);
+    // The effect above redirects once the role is known.
+  } catch (err) {
+    if (Capacitor.isNativePlatform()) {
+      const { field, text } = getAuthErrorMessage(err);
+      if (field === 'banner') {
+        setMobileBannerError(text);
+      } else {
+        setMobileFieldErrors({ [field]: text });
+      }
+    } else {
+      setError(err.message);
+    }
+    setBusy(false);
+  }
+}
+
+if (Capacitor.isNativePlatform()) {
+  return (
+    <MobileLoginScreen
+        email={email} setEmail={setEmail}
+        password={password} setPassword={setPassword}
+        showPassword={showPassword} setShowPassword={setShowPassword}
+        fieldErrors={mobileFieldErrors}
+        bannerError={mobileBannerError}
+        busy={busy}
+        onSubmit={submit}
+        onGoToSignUp={() => navigate(`/signup?next=${encodeURIComponent(next)}`)}
+        onForgotPassword={() => navigate('/forgot-password')}
+    />
+  );
+}
+  
   return (
     <div className="min-h-screen flex bg-brand-light">
-      {/* Brand panel — desktop */}
       <div className="hidden lg:flex lg:w-[44%] xl:w-[42%] relative overflow-hidden bg-brand-warm">
         <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
           <div className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full bg-brand-orange/15 blur-[100px]" />
@@ -138,7 +189,6 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {/* Form panel */}
       <div className="flex-1 relative flex flex-col min-h-screen">
         <div className="absolute inset-0 pointer-events-none lg:hidden" aria-hidden="true">
           <div className="absolute -top-20 -right-20 w-[280px] h-[280px] rounded-full bg-brand-orange/10 blur-[80px]" />
@@ -188,8 +238,8 @@ export default function LoginPage() {
                 </motion.div>
               )}
 
-              <form onSubmit={submit} className="space-y-5">
-                <Field label="Email Address">
+              <form onSubmit={submit} noValidate className="space-y-5">
+                <Field label="Email Address" error={fieldErrors.email}>
                   <div className="relative">
                     <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-brand-grey pointer-events-none" />
                     <input
@@ -197,22 +247,31 @@ export default function LoginPage() {
                       className={inputWithIconClass}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      required
+                      placeholder="email"
                       autoComplete="email"
+                      aria-invalid={fieldErrors.email ? 'true' : undefined}
                     />
                   </div>
                 </Field>
 
-                <Field label="Password">
+                <Field label="Password" error={fieldErrors.password}>
                   <PasswordInput
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    required
+                    hasError={!!fieldErrors.password}
                   />
                 </Field>
+
+                <div className="flex justify-end -mt-2">
+                  <Link
+                    to="/forgot-password"
+                    className="text-sm font-bold text-brand-orange hover:text-brand-red transition-colors"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
 
                 <button
                   type="submit"

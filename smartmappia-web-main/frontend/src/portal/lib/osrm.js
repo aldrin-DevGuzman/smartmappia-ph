@@ -10,7 +10,9 @@
 // (Filename kept as osrm.js to avoid churn; the routing provider is now Google.)
 // ---------------------------------------------------------------------
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:4000';
+import { resolveApiBase } from './apiConfig';
+
+const API_BASE = resolveApiBase();
 const ROUTE_URL = `${API_BASE}/api/route`;
 
 function valid(p) {

@@ -7,8 +7,10 @@
 //   - getPaymentInfo      : GET  /api/shop/orders/:code/pay
 //   - createPayUploadUrl  : POST /api/shop/orders/:code/pay/signed-url
 //   - recordPayment       : POST /api/shop/orders/:code/pay
-//   - createTapCharge     : POST /api/shop/orders/:code/tap-charge
-//   - tapWebhook          : POST /api/shop/webhooks/tap
+//   - createCardCharge    : POST /api/shop/orders/:code/charge
+//
+// The Tap webhook is NOT here — one handler serves all three verticals at
+// POST /api/payments/webhooks/tap (controllers/cardPaymentsController).
 //
 // HARD RULES enforced here (never client-side):
 //   * money is recomputed from DB catalogue prices via lib/shopMoney.js —
@@ -23,12 +25,16 @@
 // transaction (shop_place_order), not a sequence of writes. Stock, the
 // order, its lines and the cart clear together or not at all.
 // ---------------------------------------------------------------------
-const crypto = require('crypto');
-const { supabase } = require('../../lib/supabase');
+const database = require('../../lib/database/pool');
 const { config } = require('../../lib/config');
-const { haversineKm, etaMinutes } = require('../../lib/geo');
+const { chargeForOrder, respondToCharge } = require('../../lib/cardCharge');
+const { confirmGatewayPayment } = require('../../lib/gatewayPaid');
+const { haversineKm } = require('../../lib/geo');
+const { travelEtaMinutes, deliveryEtaBand } = require('../../lib/eta');
 const { latestDriverFix } = require('../../lib/tracking');
 const { priceShopOrder, resolveUnitPricing } = require('../../lib/shopMoney');
+const { getMaxDistanceKm, getStcPayEnabled } = require('../../lib/settings');
+const { tapConfigured } = require('../../lib/tap');
 const { placeShopOrder } = require('../../lib/stock');
 const { logShopEvent } = require('../../lib/foodEvents');
 const { logAudit } = require('../../lib/audit');
@@ -43,22 +49,24 @@ const PAYABLE_STATUSES = ['awaiting', 'failed'];
 // selected on a customer path, so it cannot be leaked by a forgotten
 // destructure downstream.
 const ORDER_SELECT =
-  'id, order_code, customer_id, merchant_id, status, subtotal, delivery_fee, ' +
+  'id, order_code, customer_id, merchant_id, status, subtotal, delivery_fee, delivery_surcharge, ' +
   'vat_amount, vat_rate, total, distance_km, delivery_address, delivery_lat, delivery_lng, ' +
+  'delivery_street, delivery_building, ' +
   'contact_phone, payment_status, payment_method, created_at, accepted_at, packed_at, ' +
-  'ready_at, delivered_at, reject_reason';
+  'ready_at, delivered_at, reject_reason, cancelled_by, cancelled_at';
+const ORDER_SELECT_O = ORDER_SELECT.split(',').map((column) => `o.${column.trim()}`).join(', ');
+
+// Terminal states — nothing left to estimate, and no Routes call worth
+// spending on a dead page. Mirrors food's getOrder.
+const ETA_IRRELEVANT_STATUSES = ['delivered', 'cancelled', 'rejected'];
 
 // Statuses during which the customer may still edit their contact number.
 const CONTACT_EDITABLE_STATUSES = ['pending', 'accepted', 'packing', 'ready', 'out_for_delivery'];
 
 async function loadOrder(orderCode) {
-  const { data, error } = await supabase
-    .from('shop_orders')
-    .select(ORDER_SELECT)
-    .eq('order_code', orderCode)
-    .maybeSingle();
-  if (error || !data) return null;
-  return data;
+  const { rows } = await database.query(
+    `SELECT ${ORDER_SELECT} FROM public.shop_orders WHERE order_code=$1 LIMIT 1`, [orderCode]);
+  return rows[0] || null;
 }
 
 // The caller must own the order (admins pass for support).
@@ -79,22 +87,30 @@ async function checkout(req, res) {
   try {
     const b = req.body; // validated by the route schema
 
-    // 1. The store must exist, be a SHOP, and be open for business.
-    const { data: store, error: sErr } = await supabase
-      .from('merchants')
-      .select('id, name, vertical, is_active, status, lat, lng, owner_id')
-      .eq('id', b.merchant_id)
-      .maybeSingle();
-    if (sErr) {
-      console.error('shop checkout store load error:', sErr);
-      return res.status(500).json({ error: 'Could not load the store' });
+    // Card at order creation used to be refused outright by the route enum,
+    // because an order must never be created against a gateway that might be
+    // unconfigured. That invariant still holds - it is checked explicitly
+    // here now, rather than by refusing the method for everyone. The picker
+    // only offers card when GET /api/payments/config says it is live, so
+    // reaching this means a stale client or a key rotated out mid-session.
+    if (b.payment_method === 'tap' && !tapConfigured()) {
+      return res.status(400).json({ error: 'Card payment is not available right now' });
     }
+
+    const { rows: stores } = await database.query(
+      `SELECT id,name,vertical,is_active,status,accepting_orders,lat,lng,owner_id
+       FROM public.merchants WHERE id=$1 LIMIT 1`, [b.merchant_id]);
+    const store = stores[0];
     if (!store || store.vertical !== 'shop' || !store.is_active || store.status !== 'active') {
       return res.status(409).json({
         error: 'This store is not accepting orders right now',
         failure_reason: 'store_unavailable',
       });
     }
+    // Outside opening hours, or shut manually. Checked server-side because
+    // the disabled button on the storefront is presentation, not a control.
+    const openState = await merchantOpenState(store.id, store.accepting_orders);
+    if (!openState.open) return res.status(409).json(CLOSED_RESPONSE);
     // A store with no map pin cannot take orders: the rider would have no
     // pickup point, and the radius check below would be skipped (distance
     // null), letting orders slip in from any distance.
@@ -105,37 +121,24 @@ async function checkout(req, res) {
       });
     }
 
-    // 2. Load the caller's cart for this store.
-    const { data: cart } = await supabase
-      .from('shop_carts')
-      .select('id')
-      .eq('customer_id', req.userId)
-      .eq('merchant_id', store.id)
-      .maybeSingle();
-    const { data: cartLines } = cart
-      ? await supabase
-          .from('shop_cart_items')
-          .select('product_id, variant_id, quantity')
-          .eq('cart_id', cart.id)
-      : { data: [] };
+    const { rows: carts } = await database.query(
+      'SELECT id FROM public.shop_carts WHERE customer_id=$1 AND merchant_id=$2 LIMIT 1', [req.userId,store.id]);
+    const cart = carts[0] || null;
+    const { rows: cartLines } = cart
+      ? await database.query('SELECT product_id,variant_id,quantity FROM public.shop_cart_items WHERE cart_id=$1', [cart.id])
+      : { rows: [] };
     if (!cartLines || cartLines.length === 0) {
       return res.status(422).json({ error: 'Your cart is empty', failure_reason: 'empty_cart' });
     }
 
-    // 3. Re-read the LIVE catalogue rows — prices and markups come from
-    //    here, not from the cart snapshot and certainly not from the client.
-    const { data: productRows, error: pErr } = await supabase
-      .from('products')
-      .select(
-        'id, merchant_id, name, price, net_price, is_available, track_stock, stock_quantity, ' +
-          'product_variants ( id, label, sku, price, net_price, stock_quantity, is_available )'
-      )
-      .in('id', cartLines.map((l) => l.product_id));
-    if (pErr) {
-      console.error('shop checkout catalogue load error:', pErr);
-      return res.status(500).json({ error: 'Could not load product prices' });
-    }
-    const productById = new Map((productRows || []).map((p) => [p.id, p]));
+    // Re-read the LIVE catalogue rows — prices and markups come from
+    // here, not from the cart snapshot and certainly not from the client.
+    const { rows: productRows } = await database.query(
+      `SELECT p.id,p.merchant_id,p.name,p.price,p.net_price,p.is_available,p.track_stock,p.stock_quantity,
+       COALESCE((SELECT jsonb_agg(to_jsonb(v)) FROM public.product_variants v WHERE v.product_id=p.id),'[]'::jsonb)
+       AS product_variants FROM public.products p WHERE p.id=ANY($1::uuid[])`,
+      [cartLines.map((l) => l.product_id)]);
+    const productById = new Map(productRows.map((p) => [p.id, p]));
 
     const unavailable = [];
     const items = [];
@@ -178,13 +181,13 @@ async function checkout(req, res) {
       return res.status(422).json({ error: 'Your cart is empty', failure_reason: 'empty_cart' });
     }
 
-    // 4. Money. Server-side, from the rows just read.
+    // Money. Server-side, from the rows just read.
     const distanceKm =
       Number.isFinite(b.delivery_lat) && Number.isFinite(b.delivery_lng)
         ? haversineKm({ lat: store.lat, lng: store.lng }, { lat: b.delivery_lat, lng: b.delivery_lng })
         : null;
 
-    const priced = priceShopOrder({ items, distanceKm });
+    const priced = priceShopOrder({ items, distanceKm, maxRadiusKm: await getMaxDistanceKm() });
     if (!priced.ok) {
       logShopEvent({
         eventName: 'checkout_attempt',
@@ -195,18 +198,26 @@ async function checkout(req, res) {
       const message =
         priced.failureReason === 'min_order'
           ? `Minimum order is SAR ${Number(priced.minOrder).toFixed(2)}. Add SAR ${Number(priced.shortfall).toFixed(2)} more.`
-          : `This store delivers within ${priced.radiusKm} km. Your address is about ${priced.distanceKm} km away.`;
+          : `This store delivers up to ${priced.maxRadiusKm} km. Your address is about ${priced.distanceKm} km away.`;
       return res.status(422).json({ error: message, failure_reason: priced.failureReason, ...priced });
     }
 
-    // 5. Place it. ONE transaction: reserve stock, insert the order, insert
-    //    the line snapshots, empty the cart. Nothing partial can survive.
+    // Place it. ONE transaction: reserve stock, insert the order, insert
+    // the line snapshots, empty the cart. Nothing partial can survive.
     const placed = await placeShopOrder({
       order: {
         customer_id: req.userId,
         merchant_id: store.id,
         subtotal: priced.subtotal,
+        // delivery_fee is base + surcharge; the surcharge is stored beside it
+        // so a reprinted receipt can itemise the distance charge (0034).
         delivery_fee: priced.deliveryFee,
+        delivery_surcharge: priced.deliverySurcharge,
+        // The driver's cut of that fee, snapshotted with the rate that
+        // produced it (0041). Mirrors the food insert; the RPC's column
+        // list had to be replaced to carry it.
+        driver_fee: priced.driverFee,
+        driver_fee_rate: priced.driverFeeRate,
         platform_margin_total: priced.marginTotal,
         vat_amount: priced.vatAmount,
         vat_rate: priced.vatRate,
@@ -215,6 +226,8 @@ async function checkout(req, res) {
         delivery_address: b.delivery_address,
         delivery_lat: Number.isFinite(b.delivery_lat) ? b.delivery_lat : '',
         delivery_lng: Number.isFinite(b.delivery_lng) ? b.delivery_lng : '',
+        delivery_street: b.delivery_street,
+        delivery_building: b.delivery_building,
         contact_phone: b.contact_phone || '',
         payment_method: b.payment_method,
       },
@@ -305,16 +318,10 @@ async function checkout(req, res) {
 // --- History and tracking ---------------------------------------------
 async function listOrders(req, res) {
   try {
-    const { data, error } = await supabase
-      .from('shop_orders')
-      .select(`${ORDER_SELECT}, merchants ( id, name, logo_url )`)
-      .eq('customer_id', req.userId)
-      .order('created_at', { ascending: false })
-      .limit(100);
-    if (error) {
-      console.error('shop listOrders error:', error);
-      return res.status(500).json({ error: 'Could not load your orders' });
-    }
+    const { rows: data } = await database.query(
+      `SELECT ${ORDER_SELECT_O},jsonb_build_object('id',m.id,'name',m.name,'logo_url',m.logo_url) AS merchants
+       FROM public.shop_orders o LEFT JOIN public.merchants m ON m.id=o.merchant_id
+       WHERE o.customer_id=$1 ORDER BY o.created_at DESC LIMIT 100`, [req.userId]);
     return res.json({
       orders: (data || []).map(({ id, customer_id, ...o }) => o),
     });
@@ -329,32 +336,24 @@ async function getOrder(req, res) {
     const order = await loadOrder(req.params.code);
     if (!assertOwner(req, res, order)) return undefined;
 
-    const [{ data: items }, { data: store }, { data: delivery }] = await Promise.all([
-      supabase
-        .from('shop_order_items')
-        .select('id, name_snapshot, variant_label_snapshot, sku_snapshot, unit_price, quantity, line_total')
-        .eq('order_id', order.id),
-      supabase
-        .from('merchants')
-        .select('id, name, logo_url, address, lat, lng')
-        .eq('id', order.merchant_id)
-        .maybeSingle(),
-      supabase
-        .from('shop_deliveries')
-        .select('status, driver_id, picked_up_at, delivered_at')
-        .eq('order_id', order.id)
-        .maybeSingle(),
+    const [{ rows: items }, { rows: stores }, { rows: deliveries }] = await Promise.all([
+      database.query(`SELECT id,name_snapshot,variant_label_snapshot,sku_snapshot,unit_price,quantity,line_total
+        FROM public.shop_order_items WHERE order_id=$1`, [order.id]),
+      database.query('SELECT id,name,logo_url,address,lat,lng FROM public.merchants WHERE id=$1 LIMIT 1',
+        [order.merchant_id]),
+      database.query(`SELECT status,driver_id,picked_up_at,delivered_at FROM public.shop_deliveries
+        WHERE order_id=$1 LIMIT 1`, [order.id]),
     ]);
+    const store = stores[0] || null;
+    const delivery = deliveries[0] || null;
 
     // The rider's contact details are released only once they are actually
     // carrying this order — not while the job is still being offered around.
     let rider = null;
     if (delivery && delivery.driver_id) {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('full_name, mobile_number, avatar_url')
-        .eq('id', delivery.driver_id)
-        .maybeSingle();
+      const { rows: profiles } = await database.query(
+        'SELECT full_name,mobile_number,avatar_url FROM public.profiles WHERE id=$1 LIMIT 1', [delivery.driver_id]);
+      const profile = profiles[0];
       if (profile) {
         rider = {
           name: profile.full_name,
@@ -375,21 +374,36 @@ async function getOrder(req, res) {
           const lastFix = await latestDriverFix(delivery.driver_id);
           if (lastFix) {
             rider.location = lastFix;
-            rider.etaMinutes = etaMinutes(
-              haversineKm(lastFix, { lat: order.delivery_lat, lng: order.delivery_lng })
-            );
+            // Real driving time. Before pickup the rider is heading to the
+            // STORE, so route to the leg they are actually on — same rule as
+            // food's getOrder.
+            const legTarget =
+              delivery.status === 'picked_up'
+                ? { lat: order.delivery_lat, lng: order.delivery_lng }
+                : { lat: store?.lat, lng: store?.lng };
+            rider.etaMinutes = await travelEtaMinutes(lastFix, legTarget);
+            rider.leg = delivery.status === 'picked_up' ? 'to_customer' : 'to_store';
           }
         }
       }
     }
 
+    // Headline ETA for the tracking hero, floored for the packing stage.
+    const etaOrigin =
+      rider && rider.leg === 'to_customer' && rider.location
+        ? rider.location
+        : { lat: store?.lat, lng: store?.lng };
+    const eta = ETA_IRRELEVANT_STATUSES.includes(order.status)
+      ? { min: null, max: null, label: null }
+      : deliveryEtaBand(
+          await travelEtaMinutes(etaOrigin, { lat: order.delivery_lat, lng: order.delivery_lng })
+        );
+
     let driverRating = null;
     if (order.status === 'delivered') {
-      const { data: rating } = await supabase
-        .from('driver_ratings')
-        .select('stars, comment')
-        .eq('shop_order_id', order.id)
-        .maybeSingle();
+      const { rows } = await database.query(
+        'SELECT stars,comment FROM public.driver_ratings WHERE shop_order_id=$1 LIMIT 1', [order.id]);
+      const rating = rows[0];
       if (rating) driverRating = rating;
     }
 
@@ -400,6 +414,7 @@ async function getOrder(req, res) {
       store: store || null,
       delivery: delivery ? { status: delivery.status } : null,
       rider,
+      eta,
       driverRating,
     });
   } catch (err) {
@@ -415,14 +430,8 @@ async function updateOrderContact(req, res) {
     if (!CONTACT_EDITABLE_STATUSES.includes(order.status)) {
       return res.status(409).json({ error: `This order is already ${order.status}` });
     }
-    const { error } = await supabase
-      .from('shop_orders')
-      .update({ contact_phone: req.body.contact_phone })
-      .eq('id', order.id);
-    if (error) {
-      console.error('shop updateOrderContact error:', error);
-      return res.status(500).json({ error: 'Could not update the contact number' });
-    }
+    await database.query('UPDATE public.shop_orders SET contact_phone=$2 WHERE id=$1',
+      [order.id,req.body.contact_phone]);
     return res.json({ orderCode: order.order_code, contactPhone: req.body.contact_phone });
   } catch (err) {
     console.error('shop updateOrderContact error:', err);
@@ -449,21 +458,33 @@ async function getPaymentInfo(req, res) {
       });
     }
 
+    const stcPayAvailable = await getStcPayEnabled();
+
     return res.json({
       orderCode: order.order_code,
       paymentStatus: order.payment_status,
       paymentMethod: order.payment_method,
       amount: order.total,
       currency: 'SAR',
-      stcPay: { number: config.stcPay.number, recipientName: config.stcPay.recipientName },
+      // See the note in controllers/paymentsController.js - one switch (0044).
+      stcPayAvailable,
+      stcPay: stcPayAvailable
+        ? { number: config.stcPay.number, recipientName: config.stcPay.recipientName }
+        : null,
       reference: order.order_code,
-      tapAvailable: !!config.tap.secretKey,
-      instructions: [
-        `Open STC Pay and send SAR ${Number(order.total).toFixed(2)} to ${config.stcPay.number} (${config.stcPay.recipientName}).`,
-        `Put your order code ${order.order_code} in the transfer note.`,
-        'Take a screenshot of the successful transfer.',
-        'Upload that screenshot below to confirm your order.',
-      ],
+      // Whether to offer the card option at all. Only the PUBLIC key is
+      // ever sent — the secret is what gates availability server-side.
+      cardAvailable: !!config.tap.secretKey,
+      tapPublicKey: config.tap.publicKey || null,
+      applePayEnabled: !!config.tap.applePayEnabled,
+      instructions: stcPayAvailable
+        ? [
+            `Open STC Pay and send SAR ${Number(order.total).toFixed(2)} to ${config.stcPay.number} (${config.stcPay.recipientName}).`,
+            `Put your order code ${order.order_code} in the transfer note.`,
+            'Take a screenshot of the successful transfer.',
+            'Upload that screenshot below to confirm your order.',
+          ]
+        : [],
       testMode: config.autoVerifyTestMode,
     });
   } catch (err) {
@@ -520,35 +541,39 @@ async function markShopOrderPaid(
   { provider, transactionId = null, raw = null, actorId = null, skipPaymentRow = false }
 ) {
   let paymentId = null;
-  if (!skipPaymentRow) {
-    const { data: payment, error: payErr } = await supabase
-      .from('shop_order_payments')
-      .insert({
-        order_id: order.id,
-        provider,
-        amount: order.total,
-        status: 'paid',
-        gateway_transaction_id: transactionId,
-        gateway_raw: raw,
-      })
-      .select('id')
-      .single();
-    if (payErr) {
-      // 23505 = unique violation (transaction id, or the cash-once index):
-      // this payment is already recorded.
-      if (payErr.code === '23505') return { alreadyPaid: true };
-      throw payErr;
+  try {
+    paymentId = await database.transaction(async (client) => {
+      if (!skipPaymentRow) {
+        const { rows } = await client.query(
+          `INSERT INTO public.shop_order_payments(order_id,provider,amount,status,gateway_transaction_id,gateway_raw)
+           VALUES($1,$2,$3,'paid',$4,$5) RETURNING id`,
+          [order.id,provider,order.total,transactionId,raw]);
+        paymentId = rows[0].id;
+      }
+      const { rows } = await client.query(
+        `UPDATE public.shop_orders SET payment_status='paid',
+         gateway_transaction_id=COALESCE($2,gateway_transaction_id) WHERE id=$1 RETURNING id`,
+        [order.id,transactionId]);
+      if (!rows[0]) throw new Error('Shop order not found while recording payment');
+      return paymentId;
+    });
+  } catch (payErr) {
+    if (!skipPaymentRow && payErr.code === '23505') {
+      // 23505 = unique violation on gateway_transaction_id: the payment row
+      // already exists. That does NOT mean the order caught up -- if the
+      // process died between these two writes, the row is there and the
+      // order is still 'awaiting'. Returning here made every one of Tap's
+      // redeliveries take this same early exit, so the customer stayed
+      // charged for an order nobody could see, forever. Re-run the order
+      // update instead; it is idempotent and CAS-guarded on 'awaiting'.
+      await database.query(
+        `UPDATE public.shop_orders SET payment_status='paid',gateway_transaction_id=COALESCE($2,gateway_transaction_id)
+         WHERE id=$1 AND payment_status='awaiting'`, [order.id,transactionId]);
+      return { alreadyPaid: true };
     }
-    paymentId = payment.id;
+    console.error('markShopOrderPaid: payment transaction failed', order.order_code, payErr);
+    throw payErr;
   }
-
-  await supabase
-    .from('shop_orders')
-    .update({
-      payment_status: 'paid',
-      ...(transactionId != null ? { gateway_transaction_id: transactionId } : {}),
-    })
-    .eq('id', order.id);
 
   logShopEvent({
     eventName: 'payment_success',
@@ -607,14 +632,10 @@ async function recordPayment(req, res) {
       return res.status(400).json({ error: 'Invalid upload path for this order' });
     }
 
-    const { error: insErr } = await supabase.from('shop_order_payments').insert({
-      order_id: order.id,
-      provider: order.payment_method,
-      amount: order.total,
-      status: 'awaiting',
-      proof_path: b.path,
-    });
-    if (insErr) {
+    try {
+      await database.query(`INSERT INTO public.shop_order_payments(order_id,provider,amount,status,proof_path)
+        VALUES($1,$2,$3,'awaiting',$4)`, [order.id,order.payment_method,order.total,b.path]);
+    } catch (insErr) {
       console.error('shop recordPayment insert error:', insErr);
       return res.status(500).json({ error: 'Could not record your payment' });
     }
@@ -656,65 +677,64 @@ async function recordPayment(req, res) {
   }
 }
 
-// --- Payment: Tap (deferred; 503 until configured) ---------------------
-async function createTapCharge(req, res) {
-  if (!config.tap.secretKey) {
-    return res.status(503).json({ error: 'Card payment is not available yet' });
-  }
+// --- Payment: card via Tap (new card, saved card, or Apple Pay) --------
+//
+// Shares lib/cardCharge.js with food and rides rather than carrying its own
+// copy of the gateway logic, which is what the old stub here was waiting for.
+async function createCardCharge(req, res) {
   try {
     const order = await loadOrder(req.params.code);
     if (!assertOwner(req, res, order)) return undefined;
+    if (order.payment_method === 'cash') {
+      return res.status(409).json({ error: 'This order is cash on delivery — pay the rider directly' });
+    }
     if (!PAYABLE_STATUSES.includes(order.payment_status)) {
       return res.status(409).json({ error: `Payment is already ${order.payment_status}` });
     }
-    // The concrete Tap call lands with the food equivalent — both verticals
-    // share one integration. Until then the flag above keeps this closed.
-    return res.status(503).json({ error: 'Card payment is not available yet' });
-  } catch (err) {
-    console.error('shop createTapCharge error:', err);
-    return res.status(500).json({ error: 'Unexpected server error' });
-  }
-}
-
-// Webhook. FAILS CLOSED: without a configured signing secret we refuse
-// outright rather than trusting an unsigned "CAPTURED" body.
-async function tapWebhook(req, res) {
-  if (!config.tap.webhookSecret) {
-    return res.status(503).json({ error: 'Webhook not configured' });
-  }
-  try {
-    const signature = req.get('hashstring') || '';
-    const expected = crypto
-      .createHmac('sha256', config.tap.webhookSecret)
-      .update(JSON.stringify(req.body || {}))
-      .digest('hex');
-    const sigBuf = Buffer.from(signature);
-    const expBuf = Buffer.from(expected);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-      return res.status(401).json({ error: 'Invalid signature' });
+    // assertOwner lets admins through for support. Charging a card is the
+    // one thing they must not do on a customer's behalf.
+    if (order.customer_id !== req.userId) {
+      return res.status(403).json({ error: 'A card payment can only be made by the customer' });
     }
 
-    const body = req.body || {};
-    const orderCode = body.reference && body.reference.order;
-    if (!orderCode) return res.status(400).json({ error: 'Missing order reference' });
-
-    const order = await loadOrder(orderCode);
-    if (!order) return res.status(404).json({ error: 'Order not found' });
-    if (String(body.status).toUpperCase() !== 'CAPTURED') {
-      return res.json({ received: true, ignored: body.status });
-    }
-
-    await markShopOrderPaid(order, {
-      provider: 'tap',
-      transactionId: body.id,
-      raw: body,
+    const result = await chargeForOrder({
+      req,
+      profile: req.profile,
+      vertical: 'shop',
+      code: order.order_code,
+      amount: Number(order.total),
+      redirectPath: `/shop/track/${order.order_code}`,
+      savedMethodId: req.body.saved_method_id || null,
+      saveCard: req.body.save_card === true,
     });
-    return res.json({ received: true });
+
+    if (result.kind === 'redirect' || result.kind === 'paid') {
+      await database.query("UPDATE public.shop_orders SET payment_method='tap' WHERE id=$1", [order.id]);
+    }
+
+    return respondToCharge(res, result, order.order_code, async () => {
+      await confirmGatewayPayment({
+        vertical: 'shop',
+        code: order.order_code,
+        chargeId: result.chargeId,
+        status: 'CAPTURED',
+        amountPaid: result.charge && result.charge.amount,
+        currency: result.charge && result.charge.currency,
+      });
+    }, 'shop');
   } catch (err) {
-    console.error('shop tapWebhook error:', err);
+    console.error('shop createCardCharge error:', err);
     return res.status(500).json({ error: 'Unexpected server error' });
   }
 }
+
+// NOTE: the per-vertical Tap webhook that used to live here is gone. Two
+// things were wrong with it. It HMAC'd JSON.stringify(body) while Tap signs
+// a concatenation of named charge fields, so it could never have matched a
+// real webhook; and it passed the ENTIRE webhook body as gateway_raw, which
+// would have persisted the card object into shop_order_payments. Food
+// already redacted that (raw: { status, id }). The replacement is one
+// handler for all three verticals: POST /api/payments/webhooks/tap.
 
 module.exports = {
   checkout,
@@ -724,8 +744,7 @@ module.exports = {
   getPaymentInfo,
   createPayUploadUrl,
   recordPayment,
-  createTapCharge,
-  tapWebhook,
+  createCardCharge,
   markShopOrderPaid,
   loadOrder,
   ORDER_SELECT,

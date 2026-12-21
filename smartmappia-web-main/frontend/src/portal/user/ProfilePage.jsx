@@ -1,17 +1,20 @@
 // ---------------------------------------------------------------------
 // My Profile — /profile
 // Edit personal info (name, phones, delivery address), upload a profile
-// picture, and change email/password (Supabase Auth). Saves PATCH
+// picture, and change password through the Smart Mappia API. Saves PATCH
 // /api/auth/profile then refreshes the AuthProvider profile so the navbar
 // picks the changes up instantly.
 // ---------------------------------------------------------------------
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Camera, User, Phone, MapPin, Mail, KeyRound, Save, History } from 'lucide-react';
+import { Camera, User, Phone, MapPin, Mail, KeyRound, Save, History, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/AuthProvider';
-import { supabase, uploadProofFile } from '../lib/supabaseClient';
-import { notifySuccess, notifyError } from '../lib/notify';
+import { MAX_NAME_LENGTH } from '../lib/fieldValidation';
+import { uploadProofFile } from '../lib/gatewayClient';
+import { compressImage } from '../lib/imageCompress';
+import { notifySuccess, notifyError, confirmAction } from '../lib/notify';
+import { getPasswordValidationError } from '../lib/passwordValidation';
 import { PortalShell, Card, Field, Spinner, inputClass, btnPrimary, btnGhost } from '../components/ui';
 
 function initialsOf(name, email) {
@@ -22,7 +25,7 @@ function initialsOf(name, email) {
 
 export default function ProfilePage() {
   const navigate = useNavigate();
-  const { user, profile, refreshProfile } = useAuth();
+  const { user, profile, refreshProfile, signOut } = useAuth();
   const fileRef = useRef(null);
 
   const [form, setForm] = useState({
@@ -35,19 +38,13 @@ export default function ProfilePage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState(null);
 
-  const [email, setEmail] = useState(user?.email || '');
+  const email = user?.email || '';
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
   const [savingSecurity, setSavingSecurity] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-
-  // "Settings" in the navbar dropdown deep-links to /profile#settings.
-  useEffect(() => {
-    if (window.location.hash === '#settings') {
-      document.getElementById('settings')?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, []);
 
   async function saveInfo(e) {
     e.preventDefault();
@@ -74,12 +71,16 @@ export default function ProfilePage() {
     if (!file) return;
     setUploadingAvatar(true);
     try {
+      // Downscale before the size check, not after: a straight-off-the-camera
+      // photo is comfortably over the limit at full resolution but well under
+      // it once resized, and rejecting it would be pointless.
+      const image = await compressImage(file);
       const { bucket, path, token, publicUrl, maxBytes } = await api.avatarSignedUrl({
-        file_name: file.name,
-        mime_type: file.type,
+        file_name: image.name,
+        mime_type: image.type,
       });
-      if (file.size > maxBytes) throw new Error('The image is too large (max 5 MB).');
-      await uploadProofFile(bucket, path, token, file);
+      if (image.size > maxBytes) throw new Error('The image is too large (max 5 MB).');
+      await uploadProofFile(bucket, path, token, image);
       await api.updateProfile({ avatar_url: publicUrl });
       setAvatarPreview(publicUrl);
       await refreshProfile();
@@ -93,13 +94,18 @@ export default function ProfilePage() {
 
   async function saveSecurity(e) {
     e.preventDefault();
-    if (!supabase) return;
-    const wantsEmail = email.trim() && email.trim().toLowerCase() !== (user?.email || '').toLowerCase();
     const wantsPassword = password.length > 0;
-    if (!wantsEmail && !wantsPassword) return;
-    if (wantsPassword && password.length < 6) {
-      notifyError('Password must be at least 6 characters.');
-      return;
+    if (!wantsPassword) return;
+    // Shared rule. This used to be a bare `< 6`, which was looser than both
+    // signup and the admin-issued merchant passwords (8, lib/validate.js) —
+    // and was historically looser than the server-side rule. A
+    // merchant handed a compliant password could immediately downgrade it.
+    if (wantsPassword) {
+      const validationError = getPasswordValidationError(password);
+      if (validationError) {
+        notifyError(validationError);
+        return;
+      }
     }
     if (wantsPassword && password !== password2) {
       notifyError('Passwords do not match.');
@@ -107,19 +113,14 @@ export default function ProfilePage() {
     }
     setSavingSecurity(true);
     try {
-      const { error } = await supabase.auth.updateUser({
-        ...(wantsEmail ? { email: email.trim() } : {}),
-        ...(wantsPassword ? { password } : {}),
-      });
-      if (error) throw error;
+      await api.changePassword(password);
       setPassword('');
       setPassword2('');
       notifySuccess(
         'Account updated',
-        wantsEmail
-          ? 'Check your inbox — the email change must be confirmed from the new address.'
-          : 'Your password was changed.'
+        'Your password was changed. Please sign in again on this device.'
       );
+      await signOut();
     } catch (err) {
       notifyError(err.message || 'Could not update your account.');
     } finally {
@@ -127,12 +128,37 @@ export default function ProfilePage() {
     }
   }
 
+  // Both app stores require an in-app way to delete an account. The server
+  // refuses while a trip or order is still running and explains why, so the
+  // error popup api.js raises is the right thing for the user to read.
+  async function deleteAccount() {
+    const confirmed = await confirmAction({
+      title: 'Delete your account?',
+      text: 'This removes your profile, contact details and saved addresses, and cannot be undone. Records of past payments are kept in anonymised form as required by tax law.',
+      confirmText: 'Delete permanently',
+      danger: true,
+      requireText: 'DELETE',
+    });
+    if (!confirmed) return;
+
+    setDeleting(true);
+    try {
+      await api.deleteAccount();
+      notifySuccess('Account deleted', 'Your account has been removed.');
+      await signOut();
+      navigate('/', { replace: true });
+    } catch {
+      /* api.js already showed the error popup */
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const avatarUrl = avatarPreview || profile?.avatarUrl || null;
 
   return (
-    <PortalShell title="My profile" subtitle="Manage your account" onBack={() => navigate(-1)}>
+    <PortalShell title="My profile" subtitle="Manage your account" onBack={() => navigate('/home')}>
       <div className="max-w-2xl mx-auto space-y-5 pb-10">
-        {/* Avatar + identity header */}
         <Card className="p-6 flex flex-col sm:flex-row items-center gap-5">
           <div className="relative shrink-0">
             <div className="w-24 h-24 rounded-full overflow-hidden bg-gradient-to-br from-brand-orange to-brand-red flex items-center justify-center ring-4 ring-brand-orange/15">
@@ -180,14 +206,13 @@ export default function ProfilePage() {
           </div>
         </Card>
 
-        {/* Personal info */}
         <Card className="p-6">
           <p className="font-black text-brand-black mb-4 flex items-center gap-2">
             <User className="w-4 h-4 text-brand-orange" /> Personal information
           </p>
           <form onSubmit={saveInfo} className="space-y-3">
             <Field label="Full name">
-              <input value={form.fullName} onChange={set('fullName')} className={inputClass} placeholder="Your name" />
+              <input value={form.fullName} onChange={set('fullName')} className={inputClass} placeholder="Your name" maxLength={MAX_NAME_LENGTH} />
             </Field>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Mobile number">
@@ -221,16 +246,15 @@ export default function ProfilePage() {
           </form>
         </Card>
 
-        {/* Account security (email + password) */}
         <Card className="p-6" id="settings">
           <p className="font-black text-brand-black mb-4 flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-brand-orange" /> Account &amp; security
           </p>
           <form onSubmit={saveSecurity} className="space-y-3">
-            <Field label="Email address">
+            <Field label="Email address (contact support to change)">
               <div className="relative">
                 <Mail className="w-4 h-4 text-brand-grey absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass + ' !pl-10'} />
+                <input type="email" value={email} disabled className={inputClass + ' !pl-10 opacity-70'} />
               </div>
             </Field>
             <div className="grid sm:grid-cols-2 gap-3">
@@ -259,6 +283,23 @@ export default function ProfilePage() {
               {savingSecurity ? <Spinner className="!border-white/40 !border-t-white" /> : (<><Save className="w-4 h-4" /> Update account</>)}
             </button>
           </form>
+        </Card>
+
+        <Card className="p-6 border-red-200">
+          <p className="font-black text-red-600 mb-2 flex items-center gap-2">
+            <Trash2 className="w-4 h-4" /> Delete account
+          </p>
+          <p className="text-sm text-brand-grey mb-4">
+            Permanently delete your account and personal data. This cannot be undone.
+          </p>
+          <button
+            type="button"
+            onClick={deleteAccount}
+            disabled={deleting}
+            className={btnGhost + ' w-full !text-red-600 hover:!bg-red-50 disabled:opacity-50'}
+          >
+            {deleting ? <Spinner /> : (<><Trash2 className="w-4 h-4" /> Delete my account</>)}
+          </button>
         </Card>
       </div>
     </PortalShell>

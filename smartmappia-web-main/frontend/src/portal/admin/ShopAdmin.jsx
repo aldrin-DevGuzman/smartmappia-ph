@@ -1,899 +1,711 @@
 // ---------------------------------------------------------------------
-// Admin — the Ecommerce (shop) vertical. Mirrors FoodAdmin.jsx.
-//
-// This is the ONLY screen in the whole app with a net_price field. The
-// store's own portal has no such input and the API rejects it, so the
-// markup is set here or nowhere.
+// Admin — the Ecommerce (shop) vertical (V2 using DataTable).
 // ---------------------------------------------------------------------
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Store,
-  Package,
-  ClipboardList,
-  Boxes,
-  Receipt,
-  Plus,
-  Pencil,
-  Trash2,
-  Check,
-  X,
-  UserPlus,
-  RefreshCw,
-  Download,
+  Store, Package, ClipboardList, Boxes, Receipt, Pencil, Trash2, Check, X,
+  UserPlus, RefreshCw, ShieldX, ShieldCheck, Wallet, Banknote, Inbox,
+  Sparkles, Undo2, AlertTriangle, CreditCard, User, DollarSign, FileText,
+  Lock, Package as PackageIcon, RotateCcw, Coins, Clock, Bike,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { useBroadcast } from '../lib/useBroadcast';
+import { formatAddressDetail } from '../lib/address';
 import { fmtSAR, shopStatusMeta, shopPaymentMeta, TONE_CLASSES } from '../lib/constants';
-import { notifySuccess, confirmAction } from '../lib/notify';
-import { toCsv, downloadCsv } from '../lib/csv';
-import { Card, Field, Spinner, inputClass, btnPrimary, btnGhost } from '../components/ui';
+import { notifySuccess, notifyError, confirmAction } from '../lib/notify';
+import { Card, Badge, Field, Spinner, inputClass, btnPrimary, btnGhost } from '../components/ui';
+import PasswordInput from '../components/PasswordInput';
+import StoreHoursEditor from '../components/StoreHoursEditor';
+import CustomDropdown from '../../components/CustomDropdown';
+import MerchantForm from './MerchantForm';
+import { DataTable, createColumn } from '../components/DataTable';
 
+const MIN_OWNER_PASSWORD = 8;
 const SECTIONS = [
   { id: 'stores', label: 'Stores', icon: Store },
   { id: 'catalogue', label: 'Catalogue', icon: Package },
   { id: 'orders', label: 'Orders', icon: ClipboardList },
   { id: 'inventory', label: 'Inventory', icon: Boxes },
+  { id: 'refunds', label: 'Refunds', icon: Undo2 },
   { id: 'settlement', label: 'Settlement', icon: Receipt },
 ];
 
-function Stat({ label, value, tone }) {
-  return (
-    <Card className="p-4">
-      <p className="text-xs text-brand-grey font-medium">{label}</p>
-      <p className={`text-2xl font-black mt-1 ${tone === 'red' ? 'text-red-600' : 'text-brand-black'}`}>
+function Stat({ label, value, tone, icon: Icon, hint, onClick }) {
+  const accents = { red: 'bg-red-50 text-red-600', green: 'bg-emerald-50 text-emerald-600', orange: 'bg-brand-orange/12 text-brand-orange' };
+  const inner = (
+    <>
+      {Icon && (
+        <span className={`w-9 h-9 rounded-xl flex items-center justify-center mb-2 ${accents[tone] || 'bg-brand-muted text-brand-dark'}`}>
+          <Icon className="w-4 h-4" />
+        </span>
+      )}
+      <p className="text-[11px] font-bold text-brand-grey uppercase tracking-wider">{label}</p>
+      <p className={`text-lg sm:text-xl font-black tabular-nums mt-1 break-words ${tone === 'red' ? 'text-red-600' : 'text-brand-black'}`}>
         {value}
       </p>
-    </Card>
+      {hint && <p className="text-[11px] text-brand-grey mt-1">{hint}</p>}
+    </>
   );
-}
-
-function Pill({ tone, children }) {
-  return (
-    <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border ${TONE_CLASSES[tone]}`}>
-      {children}
-    </span>
-  );
-}
-
-// The live markup readout beside the two price inputs. Mirrors FoodAdmin's
-// markupHint so both verticals explain the money the same way.
-function markupHint(price, netPrice) {
-  const p = Number(price);
-  const n = Number(netPrice);
-  if (netPrice === '' || netPrice == null) {
-    return { text: `No net price — the flat fallback margin applies.`, tone: 'muted' };
-  }
-  if (!Number.isFinite(p) || !Number.isFinite(n)) return { text: '', tone: 'muted' };
-  if (n <= 0) return { text: 'Net price must be greater than zero.', tone: 'error' };
-  if (n > p) return { text: 'Net price cannot exceed the list price.', tone: 'error' };
-  return { text: `Our markup: ${fmtSAR(p - n)} per unit.`, tone: 'ok' };
-}
-
-// --- Stores -----------------------------------------------------------
-function StoresSection({ stores, onChanged, onOpenCatalogue }) {
-  const [showForm, setShowForm] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ name: '', cuisine_type: '', description: '', logo_url: '', address: '' });
-  const [ownerFor, setOwnerFor] = useState(null);
-  const [ownerEmail, setOwnerEmail] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function save(e) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      if (editing) await api.adminShopUpdateStore(editing, form);
-      else await api.adminShopCreateStore(form);
-      notifySuccess(editing ? 'Store updated' : 'Store created (unlisted)');
-      setShowForm(false);
-      setEditing(null);
-      setForm({ name: '', cuisine_type: '', description: '', logo_url: '', address: '' });
-      onChanged();
-    } catch {
-      /* surfaced */
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleListed(s) {
-    try {
-      await api.adminShopUpdateStore(s.id, { is_active: !s.is_active });
-      onChanged();
-    } catch {
-      /* surfaced */
-    }
-  }
-
-  async function linkOwner(e) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const res = await api.adminShopSetOwner(ownerFor, { email: ownerEmail.trim() });
-      if (res.temporaryPassword) {
-        notifySuccess(
-          `Owner account created. Temporary password: ${res.temporaryPassword} — copy it now, it is shown once.`
-        );
-      } else {
-        notifySuccess('Existing account linked as the store owner.');
-      }
-      setOwnerFor(null);
-      setOwnerEmail('');
-      onChanged();
-    } catch {
-      /* surfaced */
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        <button
-          onClick={() => {
-            setEditing(null);
-            setForm({ name: '', cuisine_type: '', description: '', logo_url: '', address: '' });
-            setShowForm((v) => !v);
-          }}
-          className={btnPrimary}
-        >
-          {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-          {showForm ? 'Close' : 'Add store'}
-        </button>
-      </div>
-
-      {showForm && (
-        <Card className="p-5">
-          <form onSubmit={save} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Store name">
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required className={inputClass} />
-              </Field>
-              <Field label="Category">
-                <input value={form.cuisine_type} onChange={(e) => setForm({ ...form, cuisine_type: e.target.value })} className={inputClass} />
-              </Field>
-              <Field label="Logo URL">
-                <input value={form.logo_url} onChange={(e) => setForm({ ...form, logo_url: e.target.value })} className={inputClass} />
-              </Field>
-              <Field label="Address">
-                <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className={inputClass} />
-              </Field>
-            </div>
-            <Field label="Description">
-              <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} className={inputClass} />
-            </Field>
-            <p className="text-xs text-brand-grey">
-              New stores start unlisted. Import the catalogue and set the net prices, then list it.
-            </p>
-            <button disabled={busy} className={btnPrimary + ' w-full'}>
-              {busy ? <Spinner className="!border-white/40 !border-t-white" /> : 'Save store'}
-            </button>
-          </form>
-        </Card>
-      )}
-
-      {stores.length === 0 ? (
-        <Card className="p-10 text-center">
-          <Store className="w-8 h-8 text-brand-grey/40 mx-auto mb-3" />
-          <p className="font-bold text-brand-black">No stores yet</p>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {stores.map((s) => {
-            const credit = s.credit || {};
-            return (
-              <Card key={s.id} className="p-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-12 h-12 shrink-0 rounded-lg bg-brand-surface overflow-hidden flex items-center justify-center">
-                    {s.logo_url ? <img src={s.logo_url} alt="" className="w-full h-full object-cover" /> : <Store className="w-5 h-5 text-brand-grey/40" />}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-black text-brand-black truncate">{s.name}</p>
-                    <p className="text-xs text-brand-grey">{s.cuisine_type || 'No category'}</p>
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                      <Pill tone={s.is_active ? 'green' : 'grey'}>{s.is_active ? 'Listed' : 'Unlisted'}</Pill>
-                      {s.status === 'suspended' && <Pill tone="red">Suspended</Pill>}
-                      {!s.logo_url && <Pill tone="amber">No logo</Pill>}
-                      {(s.lat == null || s.lng == null) && <Pill tone="red">No map pin</Pill>}
-                      {s.ownerEmail ? <Pill tone="blue">{s.ownerEmail}</Pill> : <Pill tone="amber">No owner</Pill>}
-                    </div>
-                    <p className="text-xs text-brand-grey mt-2">
-                      Credit {fmtSAR(credit.creditUsed)} of {fmtSAR(credit.creditLimit)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-brand-border">
-                  <button onClick={() => onOpenCatalogue(s)} className={btnGhost + ' !py-1.5 !px-3 text-sm'}>
-                    <Package className="w-4 h-4" /> Catalogue
-                  </button>
-                  <button onClick={() => toggleListed(s)} className={btnGhost + ' !py-1.5 !px-3 text-sm'}>
-                    {s.is_active ? 'Unlist' : 'List'}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setEditing(s.id);
-                      setForm({
-                        name: s.name || '',
-                        cuisine_type: s.cuisine_type || '',
-                        description: s.description || '',
-                        logo_url: s.logo_url || '',
-                        address: s.address || '',
-                      });
-                      setShowForm(true);
-                    }}
-                    className={btnGhost + ' !py-1.5 !px-3 text-sm'}
-                  >
-                    <Pencil className="w-4 h-4" /> Edit
-                  </button>
-                  {!s.ownerEmail && (
-                    <button onClick={() => setOwnerFor(s.id)} className={btnGhost + ' !py-1.5 !px-3 text-sm'}>
-                      <UserPlus className="w-4 h-4" /> Assign owner
-                    </button>
-                  )}
-                  {s.status === 'suspended' ? (
-                    <button
-                      onClick={async () => {
-                        await api.adminShopReactivate(s.id);
-                        onChanged();
-                      }}
-                      className={btnGhost + ' !py-1.5 !px-3 text-sm'}
-                    >
-                      Reactivate
-                    </button>
-                  ) : (
-                    <button
-                      onClick={async () => {
-                        if (!(await confirmAction(`Suspend ${s.name}?`, 'It will stop accepting orders.'))) return;
-                        await api.adminShopSuspend(s.id, null);
-                        onChanged();
-                      }}
-                      className={btnGhost + ' !py-1.5 !px-3 text-sm'}
-                    >
-                      Suspend
-                    </button>
-                  )}
-                  {credit.creditUsed > 0 && (
-                    <button
-                      onClick={async () => {
-                        if (!(await confirmAction(`Reconcile ${fmtSAR(credit.creditUsed)}?`, 'Records that the store has settled.'))) return;
-                        await api.adminShopCredit(s.id, { amount: credit.creditUsed, note: 'Admin reconciliation' });
-                        onChanged();
-                      }}
-                      className={btnGhost + ' !py-1.5 !px-3 text-sm'}
-                    >
-                      Reconcile credit
-                    </button>
-                  )}
-                </div>
-
-                {ownerFor === s.id && (
-                  <form onSubmit={linkOwner} className="mt-3 pt-3 border-t border-brand-border flex gap-2">
-                    <input
-                      type="email"
-                      value={ownerEmail}
-                      onChange={(e) => setOwnerEmail(e.target.value)}
-                      placeholder="owner@example.com"
-                      required
-                      className={inputClass + ' flex-1'}
-                    />
-                    <button disabled={busy} className={btnPrimary}>Link</button>
-                    <button type="button" onClick={() => setOwnerFor(null)} className={btnGhost}>Cancel</button>
-                  </form>
-                )}
-              </Card>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// --- Catalogue (net_price lives here) ---------------------------------
-const emptyProduct = {
-  name: '', description: '', brand: '', unit: '', category_id: '',
-  price: '', net_price: '', image_url: '', stock_quantity: 0,
-  low_stock_threshold: 5, track_stock: true, is_available: true,
-};
-
-function CatalogueSection({ stores, selectedStore, onSelectStore }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [form, setForm] = useState(emptyProduct);
-  const [editingId, setEditingId] = useState(null);
-  const [showForm, setShowForm] = useState(false);
-  const [catName, setCatName] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!selectedStore) return;
-    setLoading(true);
-    try {
-      setData(await api.adminShopCatalogue(selectedStore));
-    } catch {
-      /* surfaced */
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedStore]);
-
-  useEffect(() => {
-    const id = window.setTimeout(() => load(), 0);
-    return () => window.clearTimeout(id);
-  }, [load]);
-
-  const hint = markupHint(form.price, form.net_price);
-
-  async function saveProduct(e) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const body = {
-        ...form,
-        price: Number(form.price),
-        net_price: form.net_price === '' ? null : Number(form.net_price),
-        stock_quantity: Number(form.stock_quantity),
-        low_stock_threshold: Number(form.low_stock_threshold),
-        category_id: form.category_id || null,
-        description: form.description || null,
-        brand: form.brand || null,
-        unit: form.unit || null,
-        image_url: form.image_url || null,
-      };
-      if (editingId) await api.adminShopUpdateProduct(editingId, body);
-      else await api.adminShopAddProduct(selectedStore, body);
-      notifySuccess('Product saved');
-      setShowForm(false);
-      setEditingId(null);
-      setForm(emptyProduct);
-      load();
-    } catch {
-      /* surfaced */
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!selectedStore) {
+  const cls = 'p-4 min-w-0 text-left w-full h-full';
+  if (onClick) {
     return (
-      <Card className="p-6">
-        <Field label="Choose a store">
-          <select value="" onChange={(e) => onSelectStore(e.target.value)} className={inputClass}>
-            <option value="">Select a store...</option>
-            {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </Field>
+      <Card className="overflow-hidden min-w-0">
+        <button type="button" onClick={onClick} className={`${cls} cursor-pointer hover:bg-brand-muted/40`}>
+          {inner}
+        </button>
       </Card>
     );
   }
-
-  return (
-    <div className="space-y-4">
-      <Card className="p-4">
-        <div className="flex items-center gap-3">
-          <select value={selectedStore} onChange={(e) => onSelectStore(e.target.value)} className={inputClass + ' flex-1'}>
-            {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-          <button onClick={load} className={btnGhost + ' !py-2 !px-3'}><RefreshCw className="w-4 h-4" /></button>
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <p className="font-black text-brand-black mb-3">Categories</p>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!catName.trim()) return;
-            await api.adminShopAddCategory(selectedStore, { name: catName.trim(), sort_order: (data?.categories || []).length });
-            setCatName('');
-            load();
-          }}
-          className="flex gap-2 mb-3"
-        >
-          <input value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="New category" className={inputClass + ' flex-1'} />
-          <button className={btnPrimary}><Plus className="w-4 h-4" /></button>
-        </form>
-        <div className="flex flex-wrap gap-2">
-          {(data?.categories || []).map((c) => (
-            <span key={c.id} className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-surface text-sm font-medium">
-              {c.name}
-              <button
-                onClick={async () => {
-                  if (!(await confirmAction(`Delete "${c.name}"?`))) return;
-                  await api.adminShopDeleteCategory(c.id);
-                  load();
-                }}
-                className="text-brand-grey hover:text-red-600"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </span>
-          ))}
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <div className="flex items-center justify-between mb-4">
-          <p className="font-black text-brand-black">Products</p>
-          <button
-            onClick={() => {
-              setForm(emptyProduct);
-              setEditingId(null);
-              setShowForm((v) => !v);
-            }}
-            className={btnPrimary + ' !py-2 !px-3 text-sm'}
-          >
-            {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            {showForm ? 'Close' : 'Add product'}
-          </button>
-        </div>
-
-        {showForm && (
-          <form onSubmit={saveProduct} className="mb-5 p-4 rounded-xl bg-brand-warm border border-brand-border space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Name">
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required className={inputClass} />
-              </Field>
-              <Field label="Category">
-                <select value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} className={inputClass}>
-                  <option value="">Uncategorised</option>
-                  {(data?.categories || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Brand">
-                <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} className={inputClass} />
-              </Field>
-              <Field label="Unit">
-                <input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} placeholder="1 kg" className={inputClass} />
-              </Field>
-
-              {/* THE markup control. */}
-              <Field label="List price (SAR) — shown to the customer">
-                <input type="number" step="0.01" min="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required className={inputClass} />
-              </Field>
-              <Field label="Net price (SAR) — what the store keeps">
-                <input type="number" step="0.01" min="0.01" value={form.net_price} onChange={(e) => setForm({ ...form, net_price: e.target.value })} className={inputClass} />
-              </Field>
-
-              <Field label="Stock quantity">
-                <input type="number" min="0" value={form.stock_quantity} onChange={(e) => setForm({ ...form, stock_quantity: e.target.value })} className={inputClass} />
-              </Field>
-              <Field label="Low-stock warning at">
-                <input type="number" min="0" value={form.low_stock_threshold} onChange={(e) => setForm({ ...form, low_stock_threshold: e.target.value })} className={inputClass} />
-              </Field>
-              <Field label="Image URL">
-                <input value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} className={inputClass} />
-              </Field>
-            </div>
-
-            {hint.text && (
-              <p className={`text-sm font-bold ${hint.tone === 'error' ? 'text-red-700' : hint.tone === 'ok' ? 'text-green-700' : 'text-brand-grey'}`}>
-                {hint.text}
-              </p>
-            )}
-
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input type="checkbox" checked={form.is_available} onChange={(e) => setForm({ ...form, is_available: e.target.checked })} />
-                Available
-              </label>
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input type="checkbox" checked={form.track_stock} onChange={(e) => setForm({ ...form, track_stock: e.target.checked })} />
-                Track stock
-              </label>
-            </div>
-            <button disabled={busy || hint.tone === 'error'} className={btnPrimary + ' w-full disabled:opacity-50'}>
-              {busy ? <Spinner className="!border-white/40 !border-t-white" /> : 'Save product'}
-            </button>
-          </form>
-        )}
-
-        {loading ? (
-          <div className="flex justify-center py-8"><Spinner /></div>
-        ) : (
-          <div className="space-y-2">
-            {(data?.products || []).map((p) => (
-              <div key={p.id} className="flex items-center gap-3 p-3 rounded-xl border border-brand-border">
-                <div className="flex-1 min-w-0">
-                  <p className="font-bold text-brand-black truncate">{p.name}</p>
-                  <p className="text-xs text-brand-grey">
-                    List {fmtSAR(p.price)} · Net {p.net_price != null ? fmtSAR(p.net_price) : 'not set'} ·{' '}
-                    <span className="font-bold text-brand-dark">
-                      markup {p.net_price != null ? fmtSAR(p.price - p.net_price) : 'fallback'}
-                    </span>
-                  </p>
-                  <p className="text-xs text-brand-grey mt-0.5">
-                    Stock {p.stock_quantity}
-                    {(p.product_variants || []).length > 0 && ` · ${p.product_variants.length} options`}
-                  </p>
-                </div>
-                <div className="flex gap-1 shrink-0">
-                  <button
-                    onClick={() => {
-                      setForm({
-                        name: p.name || '', description: p.description || '', brand: p.brand || '',
-                        unit: p.unit || '', category_id: p.category_id || '', price: p.price ?? '',
-                        net_price: p.net_price ?? '', image_url: p.image_url || '',
-                        stock_quantity: p.stock_quantity ?? 0, low_stock_threshold: p.low_stock_threshold ?? 5,
-                        track_stock: p.track_stock !== false, is_available: p.is_available !== false,
-                      });
-                      setEditingId(p.id);
-                      setShowForm(true);
-                    }}
-                    className="p-2 text-brand-grey hover:text-brand-orange"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={async () => {
-                      if (!(await confirmAction(`Delete "${p.name}"?`))) return;
-                      await api.adminShopDeleteProduct(p.id);
-                      load();
-                    }}
-                    className="p-2 text-brand-grey hover:text-red-600"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-    </div>
-  );
+  return <Card className={cls}>{inner}</Card>;
 }
 
-// --- Orders -----------------------------------------------------------
-function OrdersSection({ onChanged }) {
-  const [orders, setOrders] = useState(null);
-  const [filter, setFilter] = useState('action');
-  const [busy, setBusy] = useState(null);
+function StatusBadge({ status }) {
+  const meta = shopStatusMeta[status] || { label: status, tone: 'muted' };
+  return <Badge variant={meta.tone} className="gap-1">{meta.icon && <meta.icon className="w-3 h-3" />}{meta.label}</Badge>;
+}
 
-  const load = useCallback(async () => {
-    try {
-      const d = await api.adminShopOrders();
-      setOrders(d.orders || []);
-    } catch {
-      /* surfaced */
-    }
-  }, []);
+function PaymentBadge({ status }) {
+  const meta = shopPaymentMeta[status] || { label: status, tone: 'muted' };
+  return <Badge variant={meta.tone} className="gap-1">{meta.icon && <meta.icon className="w-3 h-3" />}{meta.label}</Badge>;
+}
 
-  useEffect(() => {
-    const id = window.setTimeout(() => load(), 0);
-    return () => window.clearTimeout(id);
-  }, [load]);
-
-  const visible = useMemo(() => {
-    const list = orders || [];
-    if (filter === 'action') {
-      return list.filter((o) => o.status === 'pending' || o.payment_status === 'awaiting');
-    }
-    if (filter === 'live') {
-      return list.filter((o) => !['delivered', 'cancelled', 'rejected'].includes(o.status));
-    }
-    return list;
-  }, [orders, filter]);
-
-  async function act(code, fn) {
-    setBusy(code);
-    try {
-      await fn();
-      await load();
-      onChanged?.();
-    } catch {
-      /* surfaced */
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  if (!orders) return <div className="flex justify-center py-16"><Spinner className="!w-8 !h-8" /></div>;
-
+function EmptyState({ icon: Icon, title, desc }) {
   return (
-    <div className="space-y-4">
-      <div className="flex gap-2">
-        {[
-          { id: 'action', label: 'Needs action' },
-          { id: 'live', label: 'Live' },
-          { id: 'all', label: 'All' },
-        ].map((f) => (
-          <button
-            key={f.id}
-            onClick={() => setFilter(f.id)}
-            className={`px-3.5 py-1.5 rounded-full text-sm font-bold border ${
-              filter === f.id ? 'bg-brand-orange text-white border-brand-orange' : 'bg-white text-brand-grey border-brand-border'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
+    <div className="flex flex-col items-center justify-center text-center px-5 py-10 sm:py-16">
+      <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-brand-warm text-brand-orange flex items-center justify-center mb-4">
+        <Icon className="w-6 h-6 sm:w-7 sm:h-7" />
       </div>
-
-      {visible.length === 0 ? (
-        <Card className="p-10 text-center">
-          <ClipboardList className="w-8 h-8 text-brand-grey/40 mx-auto mb-3" />
-          <p className="font-bold text-brand-black">No orders here</p>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {visible.map((o) => {
-            const status = shopStatusMeta(o.status);
-            const payment = shopPaymentMeta(o.payment_status);
-            return (
-              <Card key={o.order_code} className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-mono text-xs text-brand-grey">{o.order_code}</p>
-                    <p className="font-bold text-brand-black">{o.merchants?.name}</p>
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                      <Pill tone={status.tone}>{status.label}</Pill>
-                      <Pill tone={payment.tone}>{payment.label}</Pill>
-                      {o.payment_method === 'cash' && <Pill tone="blue">Cash</Pill>}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-black text-brand-black">{fmtSAR(o.total)}</p>
-                    <p className="text-xs text-brand-grey">markup {fmtSAR(o.platform_margin_total)}</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-brand-border">
-                  {o.payment_status === 'awaiting' && o.payment_method !== 'cash' && (
-                    <>
-                      <button onClick={() => act(o.order_code, () => api.adminShopVerifyPayment(o.order_code, null))} disabled={busy === o.order_code} className={btnPrimary + ' !py-1.5 !px-3 text-sm'}>
-                        <Check className="w-4 h-4" /> Verify payment
-                      </button>
-                      <button onClick={() => act(o.order_code, () => api.adminShopRejectPayment(o.order_code, 'Proof not valid'))} className={btnGhost + ' !py-1.5 !px-3 text-sm'}>
-                        Reject payment
-                      </button>
-                    </>
-                  )}
-                  {o.status === 'pending' && (
-                    <button onClick={() => act(o.order_code, () => api.adminShopAcceptOrder(o.order_code))} disabled={busy === o.order_code} className={btnGhost + ' !py-1.5 !px-3 text-sm'}>
-                      Accept
-                    </button>
-                  )}
-                  {['accepted', 'packing', 'ready', 'out_for_delivery'].includes(o.status) && (
-                    <button
-                      onClick={() => {
-                        const next = { accepted: 'packing', packing: 'ready', ready: 'out_for_delivery', out_for_delivery: 'delivered' }[o.status];
-                        act(o.order_code, () => api.adminShopOrderStatus(o.order_code, next));
-                      }}
-                      className={btnGhost + ' !py-1.5 !px-3 text-sm'}
-                    >
-                      Advance
-                    </button>
-                  )}
-                  {!['delivered', 'cancelled', 'rejected'].includes(o.status) && (
-                    <button
-                      onClick={async () => {
-                        if (!(await confirmAction(`Cancel ${o.order_code}?`, 'Reserved stock is released.'))) return;
-                        act(o.order_code, () => api.adminShopCancelOrder(o.order_code, 'Admin cancelled'));
-                      }}
-                      className={btnGhost + ' !py-1.5 !px-3 text-sm'}
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  {o.payment_status === 'paid' && (
-                    <button
-                      onClick={async () => {
-                        if (!(await confirmAction(`Refund ${o.order_code}?`, 'Stock is released back to the store.'))) return;
-                        act(o.order_code, () => api.adminShopRefund(o.order_code));
-                      }}
-                      className={btnGhost + ' !py-1.5 !px-3 text-sm'}
-                    >
-                      Mark refunded
-                    </button>
-                  )}
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+      <p className="font-black text-brand-black">{title}</p>
+      <p className="text-sm text-brand-grey mt-1.5 max-w-xs leading-relaxed">{desc}</p>
     </div>
   );
 }
 
-// --- Inventory --------------------------------------------------------
-function InventorySection({ stores }) {
-  const [storeId, setStoreId] = useState(stores[0]?.id || '');
-  const [data, setData] = useState(null);
-
-  useEffect(() => {
-    if (!storeId) return;
-    api.adminShopInventory(storeId).then(setData).catch(() => {});
-  }, [storeId]);
-
-  return (
-    <div className="space-y-4">
-      <Card className="p-4">
-        <select value={storeId} onChange={(e) => setStoreId(e.target.value)} className={inputClass}>
-          <option value="">Select a store...</option>
-          {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-      </Card>
-      {data && (
-        <Card className="p-5">
-          <p className="font-black text-brand-black mb-3">
-            Low stock ({data.lowStock.length}) — at or below the per-product threshold
-          </p>
-          {data.lowStock.length === 0 ? (
-            <p className="text-sm text-brand-grey">Everything is above its low-stock line.</p>
-          ) : (
-            <div className="space-y-2">
-              {data.lowStock.map((p) => (
-                <div key={p.id} className="flex items-center justify-between p-3 rounded-xl border border-brand-border">
-                  <span className="font-bold text-brand-black">{p.name}</span>
-                  <Pill tone={p.stock_quantity <= 0 ? 'red' : 'amber'}>
-                    {p.stock_quantity} left (warn at {p.low_stock_threshold})
-                  </Pill>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      )}
-    </div>
-  );
-}
-
-// --- Settlement -------------------------------------------------------
-const SETTLEMENT_COLUMNS = [
-  { key: 'orderCode', header: 'order_code' },
-  { key: 'date', header: 'date' },
-  { key: 'store', header: 'store' },
-  { key: 'subtotal', header: 'subtotal' },
-  { key: 'storePayout', header: 'store_payout' },
-  { key: 'platformMarkup', header: 'platform_markup' },
-  { key: 'deliveryCharge', header: 'delivery_charge' },
-  { key: 'vat', header: 'vat' },
-  { key: 'total', header: 'total' },
-  { key: 'paymentMethod', header: 'payment_method' },
-  { key: 'paymentStatus', header: 'payment_status' },
-  { key: 'collectedBy', header: 'collected_by' },
-];
-
-function SettlementSection() {
-  const today = new Date().toISOString().slice(0, 10);
-  const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
-  const [from, setFrom] = useState(monthAgo);
-  const [to, setTo] = useState(today);
-  const [data, setData] = useState(null);
-  const [busy, setBusy] = useState(false);
-
-  async function run() {
-    setBusy(true);
-    try {
-      setData(await api.adminShopSettlement(from, `${to}T23:59:59`));
-    } catch {
-      /* surfaced */
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      <Card className="p-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <Field label="From"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={inputClass} /></Field>
-          <Field label="To"><input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={inputClass} /></Field>
-          <button onClick={run} disabled={busy} className={btnPrimary}>
-            {busy ? <Spinner className="!border-white/40 !border-t-white" /> : 'Run report'}
-          </button>
-          {data && data.orders.length > 0 && (
-            <button
-              onClick={() => downloadCsv(`shop-settlement-${from}-to-${to}.csv`, toCsv(data.orders, SETTLEMENT_COLUMNS))}
-              className={btnGhost}
-            >
-              <Download className="w-4 h-4" /> CSV
-            </button>
-          )}
-        </div>
-      </Card>
-
-      {data && (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Stat label="Owed to stores (online)" value={fmtSAR(data.totals.onlineOwedToStore)} />
-            <Stat label="Markup kept (online)" value={fmtSAR(data.totals.onlineMarkupKept)} />
-            <Stat label="Cash collected by riders" value={fmtSAR(data.totals.cashCollectedByRider)} />
-            <Stat label="Cash owed to stores" value={fmtSAR(data.totals.cashStorePayout)} />
-            <Stat label="Markup on cash orders" value={fmtSAR(data.totals.cashMarkup)} />
-            <Stat label="VAT collected" value={fmtSAR(data.totals.vatCollected)} />
-          </div>
-          {data.totals.refundedAmount > 0 && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm font-medium">
-              {fmtSAR(data.totals.refundedAmount)} refunded in this period and excluded from the totals above.
-            </div>
-          )}
-          <Card className="p-4">
-            <p className="text-sm text-brand-grey">{data.count} order(s) in range.</p>
-          </Card>
-        </>
-      )}
-    </div>
-  );
-}
-
-// --- Shell ------------------------------------------------------------
-export default function ShopAdmin() {
-  const [section, setSection] = useState('stores');
-  const [overview, setOverview] = useState(null);
-  const [stores, setStores] = useState([]);
-  const [selectedStore, setSelectedStore] = useState('');
-  const [loading, setLoading] = useState(true);
+// --- Settlement (date-range report) ----------------------------------------
+function SettlementTab({ onRefresh }) {
+  const [from, setFrom] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return d.toISOString().split('T')[0];
+  });
+  const [to, setTo] = useState(() => new Date().toISOString().split('T')[0]);
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
-      const [ov, st] = await Promise.all([api.adminShopOverview(), api.adminShopStores()]);
-      setOverview(ov);
-      setStores(st.stores || []);
+      const data = await api.adminShopSettlement(from, to);
+      setReport(data);
     } catch {
-      /* surfaced */
+      notifyError('Failed to load settlement report');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [from, to]);
 
-  useEffect(() => {
-    const id = window.setTimeout(() => load(), 0);
-    return () => window.clearTimeout(id);
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
-  useBroadcast('admin-shop', { changed: () => load() });
-
-  if (loading) return <div className="flex justify-center py-20"><Spinner className="!w-8 !h-8" /></div>;
+  if (!report) return <Spinner className="mx-auto my-8" />;
 
   return (
-    <div className="space-y-5">
-      {overview && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Stat label="Orders today" value={overview.ordersToday} />
-          <Stat label="Total orders" value={overview.totalOrders} />
-          <Stat label="Platform revenue" value={fmtSAR(overview.platformRevenue)} />
-          <Stat label="Payments to verify" value={overview.paymentsToVerify} tone={overview.paymentsToVerify > 0 ? 'red' : undefined} />
-          <Stat label="Stores" value={overview.stores} />
-          <Stat label="Suspended" value={overview.suspended} tone={overview.suspended > 0 ? 'red' : undefined} />
-          <Stat label="Out of stock" value={overview.outOfStockProducts} tone={overview.outOfStockProducts > 0 ? 'red' : undefined} />
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+        <div className="flex gap-2">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            From
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={inputClass + ' w-40' } />
+          </label>
+          <label className="flex items-center gap-2 text-sm font-medium">
+            To
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={inputClass + ' w-40' } />
+          </label>
+          <button onClick={load} disabled={loading} className={btnPrimary}><RefreshCw className="w-4 h-4" /> Load</button>
         </div>
-      )}
+      </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {SECTIONS.map(({ id, label, icon: Icon }) => (
+      <Card>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-brand-border bg-brand-surface/50">
+                {['Code', 'Date', 'Store', 'Subtotal', 'Delivery', 'Driver Fee', 'Platform', 'VAT', 'Total', 'Method', 'Payment'].map((h) => (
+                  <th key={h} className="p-3 text-left font-semibold text-brand-grey">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {report.orders.map((o) => (
+                <tr key={o.order_code} className="border-b border-brand-border/50 hover:bg-brand-surface/30">
+                  <td className="p-3 font-mono">{o.order_code}</td>
+                  <td className="p-3">{new Date(o.created_at).toLocaleDateString()}</td>
+                  <td className="p-3">{o.merchants?.name || '—'}</td>
+                  <td className="p-3 tabular-nums">{fmtSAR(o.subtotal)}</td>
+                  <td className="p-3 tabular-nums">{fmtSAR(o.delivery_fee)}</td>
+                  <td className="p-3 tabular-nums">{fmtSAR(o.driver_fee)}</td>
+                  <td className="p-3 tabular-nums">{fmtSAR(o.platform_margin_total)}</td>
+                  <td className="p-3 tabular-nums">{fmtSAR(o.vat_amount)}</td>
+                  <td className="p-3 tabular-nums font-bold">{fmtSAR(o.total)}</td>
+                  <td className="p-3">{o.payment_method}</td>
+                  <td className="p-3"><PaymentBadge status={o.payment_status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[
+          { label: 'Online Owed to Store', value: fmtSAR(report.totals.onlineOwedToStore) },
+          { label: 'Online Markup Kept', value: fmtSAR(report.totals.onlineMarkupKept) },
+          { label: 'Cash Collected by Rider', value: fmtSAR(report.totals.cashCollectedByRider) },
+          { label: 'Cash Store Payout', value: fmtSAR(report.totals.cashStorePayout) },
+        ].map((s) => (
+          <Stat key={s.label} label={s.label} value={s.value} icon={DollarSign} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function ShopAdmin() {
+  const [activeTab, setActiveTab] = useState('stores');
+  const [tick, setTick] = useState(0);
+  const [editingStore, setEditingStore] = useState(null);
+  const [storeForm, setStoreForm] = useState({});
+  const [storeFormBusy, setStoreFormBusy] = useState(false);
+  const [viewingCatalogue, setViewingCatalogue] = useState(null);
+  const [catalogueStore, setCatalogueStore] = useState(null);
+  const [viewingOrder, setViewingOrder] = useState(null);
+  const [ownerFor, setOwnerFor] = useState(null);
+  const [ownerForm, setOwnerForm] = useState({ email: '', password: '', full_name: '', phone: '' });
+  const [ownerPassword, setOwnerPassword] = useState('');
+  const [busyId, setBusyId] = useState(null);
+  const [stcPayLightbox, setStcPayLightbox] = useState(null);
+
+  const storeColumns = useMemo(() => [
+    createColumn({ key: 'name', header: 'Name', cell: (s) => <strong>{s.name}</strong> }),
+    createColumn({ key: 'cuisine_type', header: 'Category', cell: (s) => s.cuisine_type || '—' }),
+    createColumn({ key: 'status', header: 'Status', cell: (s) => (
+      <Badge variant={s.status === 'suspended' ? 'destructive' : s.is_active ? 'success' : 'secondary'}>
+        {s.status || (s.is_active ? 'Active' : 'Inactive')}
+      </Badge>
+    )}),
+    createColumn({ key: 'credit', header: 'Credit', cell: (s) => (
+      <div className="flex items-center gap-1">
+        <span className={`text-[11px] font-bold ${Number(s.credit_used) >= Number(s.credit_limit) ? 'text-red-600' : Number(s.credit_used) >= Number(s.credit_limit) * 0.8 ? 'text-amber-600' : 'text-emerald-600'}`}>
+          {fmtSAR(s.credit_used)} / {fmtSAR(s.credit_limit)}
+        </span>
+        {Number(s.credit_limit) > 0 && (
+          <span className="text-[10px] text-brand-grey">
+            {(Number(s.credit_used) / Number(s.credit_limit) * 100).toFixed(0)}%
+          </span>
+        )}
+      </div>
+    )}),
+    createColumn({ key: 'products_count', header: 'Products', cell: (s) => s.products_count || 0 }),
+    createColumn({ key: 'categories_count', header: 'Categories', cell: (s) => s.categories_count || 0 }),
+    createColumn({ key: 'owner', header: 'Owner', cell: (s) => s.owner ? (
+      <div>
+        <p className="font-medium">{s.owner.full_name || s.owner.email}</p>
+        <p className="text-xs text-brand-grey">{s.owner.email}</p>
+      </div>
+    ) : (
+      <span className="text-brand-grey">—</span>
+    )}),
+    createColumn({ key: 'actions', header: 'Actions', cell: (s) => (
+      <div className="flex gap-1">
+        <button onClick={() => { setEditingStore(s); setStoreForm({ name: s.name, cuisine_type: s.cuisine_type || '', description: s.description || '', address: s.address || '', street: s.street || '', building_number: s.building_number || '', lat: s.lat, lng: s.lng, is_active: s.is_active, is_featured: s.is_featured, badge: s.badge || '', credit_limit: s.credit_limit }); }} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs'} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>
+        <button onClick={async () => { if (await confirmAction({ title: s.status === 'suspended' ? 'Reactivate Store' : 'Suspend Store', text: s.status === 'suspended' ? `Reactivate ${s.name}?` : `Suspend ${s.name}? They cannot accept new orders.`, confirmText: s.status === 'suspended' ? 'Reactivate' : 'Suspend', variant: s.status === 'suspended' ? 'default' : 'destructive' })) { setBusyId(s.id); try { await (s.status === 'suspended' ? api.adminShopReactivate(s.id) : api.adminShopSuspend(s.id, { reason: 'Suspended by admin' })); notifySuccess(s.status === 'suspended' ? 'Store reactivated' : 'Store suspended'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === s.id} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs'} title={s.status === 'suspended' ? 'Reactivate' : 'Suspend'}>
+          {s.status === 'suspended' ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldX className="w-3.5 h-3.5" />}
+        </button>
+        <button onClick={() => { setCatalogueStore(s); setViewingCatalogue(s); }} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs'} title="Catalogue"><PackageIcon className="w-3.5 h-3.5" /></button>
+        <button onClick={() => { setOwnerFor(s); setOwnerForm({ email: s.owner?.email || '', full_name: s.owner?.full_name || '', phone: s.owner?.mobile_number || '' }); }} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs'} title="Owner"><User className="w-3.5 h-3.5" /></button>
+        <button onClick={async () => { if (await confirmAction({ title: 'Replenish Credit', text: `Add credit to ${s.name}?`, confirmText: 'Replenish' })) { setBusyId(s.id); try { await api.adminShopCredit(s.id, { amount: 300 }); notifySuccess('Credit replenished'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs'} title="Credit"><Coins className="w-3.5 h-3.5" /></button>
+        <button onClick={() => { }} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs'} title="Hours"><Clock className="w-3.5 h-3.5" /></button>
+      </div>
+    )}),
+  ], []);
+
+  const fetchStores = useCallback(async (params) => {
+    const res = await api.adminShopStores(params);
+    return {
+      data: (res.stores || res.data || []).map(s => ({
+        ...s,
+        products_count: s.products_count || 0,
+        categories_count: s.categories_count || 0,
+      })),
+      pagination: res.pagination || { total: res.total || 0, totalPages: res.totalPages || 1, page: res.page || 1, limit: res.limit || 25 },
+    };
+  }, []);
+
+  const catalogueColumns = useMemo(() => [
+    createColumn({ key: 'name', header: 'Product', cell: (p) => <strong>{p.name}</strong> }),
+    createColumn({ key: 'category', header: 'Category', cell: (p) => p.category?.name || '—' }),
+    createColumn({ key: 'brand', header: 'Brand', cell: (p) => p.brand || '—' }),
+    createColumn({ key: 'netPrice', header: 'Net Price', cell: (p) => (
+      <input
+        type="number"
+        step="0.01"
+        value={p.net_price || ''}
+        onChange={(e) => { p.net_price = Number(e.target.value); }}
+        onBlur={async () => { try { await api.adminShopUpdateProduct(p.id, { net_price: p.net_price }); notifySuccess('Net price updated'); } catch { notifyError('Failed to update net price'); } }}
+        className={inputClass + ' w-24 text-right'}
+        placeholder="—"
+      />
+    )}),
+    createColumn({ key: 'price', header: 'List Price', cell: (p) => <span className="tabular-nums">{fmtSAR(p.price)}</span> }),
+    createColumn({ key: 'markup', header: 'Markup', cell: (p) => {
+      if (!p.net_price) return <span className="text-brand-grey">—</span>;
+      const markup = Number(p.price) - Number(p.net_price);
+      return <span className={`tabular-nums font-medium ${markup >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{fmtSAR(markup)}</span>;
+    }}),
+    createColumn({ key: 'stock', header: 'Stock', cell: (p) => (
+      <span className={`tabular-nums font-medium ${p.track_stock && p.stock_quantity <= p.low_stock_threshold ? 'text-red-600' : p.track_stock && p.stock_quantity === 0 ? 'text-red-600' : ''}`}>
+        {p.track_stock ? `${p.stock_quantity}` : '∞'}
+      </span>
+    )}),
+    createColumn({ key: 'lowStock', header: 'Low Threshold', cell: (p) => p.track_stock ? p.low_stock_threshold : '—' }),
+    createColumn({ key: 'trackStock', header: 'Track', cell: (p) => (
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={p.track_stock}
+          onChange={(e) => { p.track_stock = e.target.checked; }}
+          onBlur={async () => { try { await api.adminShopUpdateProduct(p.id, { track_stock: p.track_stock }); } catch { notifyError('Failed to update'); } }}
+        />
+      </label>
+    )}),
+    createColumn({ key: 'available', header: 'Available', cell: (p) => (
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={p.is_available}
+          onChange={(e) => { p.is_available = e.target.checked; }}
+          onBlur={async () => { try { await api.adminShopUpdateProduct(p.id, { is_available: p.is_available }); } catch { notifyError('Failed to update'); } }}
+        />
+      </label>
+    )}),
+    createColumn({ key: 'actions', header: 'Actions', cell: (p) => (
+      <div className="flex gap-1">
+        <button onClick={() => { }} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs'} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>
+        <button onClick={async () => { if (await confirmAction({ title: 'Delete Product', text: `Delete ${p.name}? This cannot be undone.`, confirmText: 'Delete', variant: 'destructive' })) { try { await api.adminShopDeleteProduct(p.id); notifySuccess('Product deleted'); setTick(t => t + 1); } catch {} }}} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs text-red-600 hover:bg-red-50'} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>
+      </div>
+    )}),
+  ], []);
+
+  const catalogueFilterFields = useMemo(() => [
+    { key: 'category_id', label: 'Category', filterType: 'select', options: [] },
+    { key: 'is_available', label: 'Availability', filterType: 'select', options: [
+      { value: '', label: 'All' },
+      { value: 'true', label: 'Available' },
+      { value: 'false', label: 'Hidden' },
+    ]},
+    { key: 'track_stock', label: 'Track Stock', filterType: 'select', options: [
+      { value: '', label: 'All' },
+      { value: 'true', label: 'Yes' },
+      { value: 'false', label: 'No' },
+    ]},
+  ], []);
+
+  const fetchCatalogue = useCallback(async (params) => {
+    if (!catalogueStore) return { data: { categories: [], products: [] }, pagination: { total: 0, totalPages: 1, page: 1, limit: 50 } };
+    const res = await api.adminShopCatalogue(catalogueStore.id, params);
+    return {
+      data: res.data.products || [],
+      pagination: res.pagination || { total: res.total || 0, totalPages: res.totalPages || 1, page: res.page || 1, limit: res.limit || 50 },
+    };
+  }, [catalogueStore]);
+
+  const orderColumns = useMemo(() => [
+    createColumn({ key: 'orderCode', header: 'Code', cell: (o) => <code className="font-mono text-xs">{o.order_code}</code> }),
+    createColumn({ key: 'merchant', header: 'Store', cell: (o) => o.merchant?.name || '—' }),
+    createColumn({ key: 'customer', header: 'Customer', cell: (o) => o.customer?.name || '—' }),
+    createColumn({ key: 'status', header: 'Status', cell: (o) => <StatusBadge status={o.status} /> }),
+    createColumn({ key: 'paymentStatus', header: 'Payment', cell: (o) => <PaymentBadge status={o.payment_status} /> }),
+    createColumn({ key: 'itemsCount', header: 'Items', cell: (o) => o.items?.length || 0 }),
+    createColumn({ key: 'total', header: 'Total', cell: (o) => <span className="tabular-nums font-medium">{fmtSAR(o.total)}</span> }),
+    createColumn({ key: 'createdAt', header: 'Created', cell: (o) => new Date(o.created_at).toLocaleString() }),
+  ], []);
+
+  const orderFilterFields = useMemo(() => [
+    { key: 'status', label: 'Status', filterType: 'select', options: [
+      { value: '', label: 'All' },
+      { value: 'pending', label: 'Pending' },
+      { value: 'accepted', label: 'Accepted' },
+      { value: 'preparing', label: 'Preparing' },
+      { value: 'ready', label: 'Ready' },
+      { value: 'out_for_delivery', label: 'Out for delivery' },
+      { value: 'delivered', label: 'Delivered' },
+      { value: 'cancelled', label: 'Cancelled' },
+      { value: 'rejected', label: 'Rejected' },
+    ]},
+    { key: 'payment_status', label: 'Payment', filterType: 'select', options: [
+      { value: '', label: 'All' },
+      { value: 'awaiting', label: 'Awaiting' },
+      { value: 'paid', label: 'Paid' },
+      { value: 'failed', label: 'Failed' },
+      { value: 'refunded', label: 'Refunded' },
+    ]},
+  ], []);
+
+  const fetchOrders = useCallback(async (params) => {
+    const res = await api.adminShopOrders(params);
+    return {
+      data: (res.orders || res.data || []).map(o => ({
+        ...o,
+        orderCode: o.order_code,
+        merchant: o.merchants ? { name: o.merchants.name } : null,
+        customer: o.customer ? { name: o.customer.name } : null,
+      })),
+      pagination: res.pagination || { total: res.total || 0, totalPages: res.totalPages || 1, page: res.page || 1, limit: res.limit || 25 },
+    };
+  }, []);
+
+  const inventoryColumns = useMemo(() => [
+    createColumn({ key: 'name', header: 'Product', cell: (p) => <strong>{p.name}</strong> }),
+    createColumn({ key: 'merchantName', header: 'Store', cell: (p) => p.merchantName || '—' }),
+    createColumn({ key: 'stockQuantity', header: 'Stock', cell: (p) => (
+      <span className={`tabular-nums font-medium ${p.isLowStock ? 'text-red-600' : ''}`}>
+        {p.stockQuantity}
+      </span>
+    )}),
+    createColumn({ key: 'lowStockThreshold', header: 'Low Threshold', cell: (p) => p.lowStockThreshold }),
+    createColumn({ key: 'trackStock', header: 'Track', cell: (p) => p.trackStock ? 'Yes' : 'No' }),
+    createColumn({ key: 'isAvailable', header: 'Available', cell: (p) => p.isAvailable ? 'Yes' : 'No' }),
+    createColumn({ key: 'price', header: 'Price', cell: (p) => <span className="tabular-nums">{fmtSAR(p.price)}</span> }),
+    createColumn({ key: 'netPrice', header: 'Net Price', cell: (p) => p.netPrice ? fmtSAR(p.netPrice) : '—' }),
+  ], []);
+
+  const inventoryFilterFields = useMemo(() => [
+    { key: 'merchantId', label: 'Store', filterType: 'select', options: [] },
+    { key: 'lowStockOnly', label: 'Low Stock Only', filterType: 'select', options: [
+      { value: '', label: 'All' },
+      { value: 'true', label: 'Yes' },
+      { value: 'false', label: 'No' },
+    ]},
+  ], []);
+
+  const fetchInventory = useCallback(async (params) => {
+    const res = await api.adminShopInventory(params);
+    return {
+      data: res.data || [],
+      pagination: res.pagination || { total: res.total || 0, totalPages: res.totalPages || 1, page: res.page || 1, limit: res.limit || 50 },
+    };
+  }, []);
+
+  const refundColumns = useMemo(() => [
+    createColumn({ key: 'orderCode', header: 'Code', cell: (r) => <code className="font-mono text-xs">{r.orderCode}</code> }),
+    createColumn({ key: 'store', header: 'Store', cell: (r) => r.store || '—' }),
+    createColumn({ key: 'customer', header: 'Customer', cell: (r) => r.customer || '—' }),
+    createColumn({ key: 'total', header: 'Amount', cell: (r) => <span className="tabular-nums font-medium text-red-600">{fmtSAR(r.total)}</span> }),
+    createColumn({ key: 'reason', header: 'Reason', cell: (r) => r.reason || '—' }),
+    createColumn({ key: 'cancelledBy', header: 'Cancelled By', cell: (r) => r.cancelledBy || '—' }),
+    createColumn({ key: 'cancelledAt', header: 'Date', cell: (r) => r.cancelledAt ? new Date(r.cancelledAt).toLocaleString() : '—' }),
+    createColumn({ key: 'actions', header: 'Action', cell: (r) => (
+      <button onClick={async () => { if (await confirmAction({ title: 'Process Refund', text: `Refund ${fmtSAR(r.total)} for order ${r.orderCode}?`, confirmText: 'Refund', variant: 'destructive' })) { setBusyId(r.orderCode); try { await api.adminShopRefund(r.orderCode); notifySuccess('Refund processed'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === r.orderCode} className={btnGhost + ' !py-1.5 !px-2.5 !text-xs text-red-600 hover:bg-red-50'} title="Process Refund">
+        <Undo2 className="w-3.5 h-3.5" />
+      </button>
+    )}),
+  ], []);
+
+  const fetchRefunds = useCallback(async (params) => {
+    const res = await api.adminShopRefunds(params);
+    return {
+      data: (res.data || res.refunds || []).map(r => ({
+        ...r,
+        orderCode: r.orderCode || r.order_code,
+        store: r.store,
+        customer: r.customer,
+      })),
+      pagination: res.pagination || { total: res.total || 0, totalPages: res.totalPages || 1, page: res.page || 1, limit: res.limit || 25 },
+    };
+  }, []);
+
+  const renderStoreExpanded = (row) => (
+    <div className="p-4 border-t border-brand-border bg-brand-surface/30">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div>
+          <p className="text-xs text-brand-grey uppercase tracking-wider">Credit Limit</p>
+          <p className="font-bold">{fmtSAR(row.credit_limit)}</p>
+        </div>
+        <div>
+          <p className="text-xs text-brand-grey uppercase tracking-wider">Credit Used</p>
+          <p className="font-bold text-red-600">{fmtSAR(row.credit_used)}</p>
+        </div>
+        <div>
+          <p className="text-xs text-brand-grey uppercase tracking-wider">Status</p>
+          <p className="font-bold">{row.status || (row.is_active ? 'Active' : 'Inactive')}</p>
+        </div>
+        <div>
+          <p className="text-xs text-brand-grey uppercase tracking-wider">Owner</p>
+          <p className="font-bold">{row.owner?.full_name || row.owner?.email || '—'}</p>
+        </div>
+      </div>
+      <div className="mt-3 pt-3 border-t border-brand-border">
+        <p className="text-xs text-brand-grey uppercase tracking-wider mb-2">Address</p>
+        <p className="text-sm">{formatAddressDetail(row.address, row.street, row.building_number, null, null, null)}</p>
+      </div>
+    </div>
+  );
+
+  const renderOrderExpanded = (row) => (
+    <div className="p-4 border-t border-brand-border bg-brand-surface/30 space-y-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Order Code</p><p className="font-mono font-bold">{row.order_code}</p></div>
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Status</p><p><StatusBadge status={row.status} /></p></div>
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Payment</p><p><PaymentBadge status={row.payment_status} /></p></div>
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Total</p><p className="font-bold">{fmtSAR(row.total)}</p></div>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Customer</p><p>{row.customer?.name || '—'}</p></div>
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Phone</p><p>{row.customer?.phone || '—'}</p></div>
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Store</p><p>{row.merchant?.name || '—'}</p></div>
+        <div><p className="text-xs text-brand-grey uppercase tracking-wider">Driver</p><p>{row.driver?.name || 'Unassigned'}</p></div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {row.payment_status === 'awaiting' && row.payment_method === 'stc_pay' && (
+          <button onClick={() => setStcPayLightbox(row)} className={btnGhost + ' !text-xs'}><FileText className="w-3.5 h-3.5 mr-1" /> View STC Pay Screenshot</button>
+        )}
+        {row.status === 'pending' && row.merchant?.credit_remaining >= 300 && (
+          <button onClick={async () => { if (await confirmAction({ title: 'Accept Order', text: 'Accept this order on behalf of the store?', confirmText: 'Accept' })) { setBusyId(row.order_code); try { await api.adminShopAcceptOrder(row.order_code); notifySuccess('Order accepted'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === row.order_code} className={btnPrimary + ' !text-xs'}><Check className="w-3.5 h-3.5 mr-1" /> Accept</button>
+        )}
+        {row.status === 'pending' && (
+          <button onClick={async () => { if (await confirmAction({ title: 'Reject Order', text: 'Reject this order? The customer will be notified.', confirmText: 'Reject', variant: 'destructive' })) { setBusyId(row.order_code); try { await api.adminShopRejectOrder(row.order_code, { reason: 'Rejected by admin' }); notifySuccess('Order rejected'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === row.order_code} className={btnGhost + ' !text-xs text-red-600 hover:bg-red-50'}><X className="w-3.5 h-3.5 mr-1" /> Reject</button>
+        )}
+        {row.payment_status === 'awaiting' && row.payment_method !== 'cash' && (
+          <button onClick={async () => { if (await confirmAction({ title: 'Verify Payment', text: 'Mark payment as verified?', confirmText: 'Verify' })) { setBusyId(row.order_code); try { await api.adminShopVerifyPayment(row.order_code); notifySuccess('Payment verified'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === row.order_code} className={btnPrimary + ' !text-xs'}><ShieldCheck className="w-3.5 h-3.5 mr-1" /> Verify</button>
+        )}
+        {row.payment_status === 'awaiting' && (
+          <button onClick={async () => { if (await confirmAction({ title: 'Reject Payment', text: 'Reject this payment proof?', confirmText: 'Reject', variant: 'destructive' })) { setBusyId(row.order_code); try { await api.adminShopRejectPayment(row.order_code, { reason: 'Rejected by admin' }); notifySuccess('Payment rejected'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === row.order_code} className={btnGhost + ' !text-xs text-red-600 hover:bg-red-50'}><ShieldX className="w-3.5 h-3.5 mr-1" /> Reject Payment</button>
+        )}
+        {['accepted', 'preparing', 'ready'].includes(row.status) && !row.driver && (
+          <button onClick={() => setViewingOrder(row)} className={btnGhost + ' !text-xs'}><Bike className="w-3.5 h-3.5 mr-1" /> Assign Driver</button>
+        )}
+        {['accepted', 'preparing', 'ready', 'out_for_delivery'].includes(row.status) && (
+          <button onClick={async () => { const next = { accepted: 'preparing', preparing: 'ready', ready: 'out_for_delivery', out_for_delivery: 'delivered' }[row.status]; if (next) { setBusyId(row.order_code); try { await api.adminShopOrderStatus(row.order_code, next); notifySuccess(`Order status updated to ${next}`); setTick(t => t + 1); } catch {} finally { setBusyId(null); } } }} disabled={busyId === row.order_code} className={btnPrimary + ' !text-xs'}><RotateCcw className="w-3.5 h-3.5 mr-1" /> Advance</button>
+        )}
+        {['pending', 'accepted', 'preparing', 'ready'].includes(row.status) && (
+          <button onClick={async () => { if (await confirmAction({ title: 'Cancel Order', text: 'Cancel this order? This will refund the customer if paid.', confirmText: 'Cancel', variant: 'destructive' })) { setBusyId(row.order_code); try { await api.adminShopCancelOrder(row.order_code, { reason: 'Cancelled by admin' }); notifySuccess('Order cancelled'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === row.order_code} className={btnGhost + ' !text-xs text-red-600 hover:bg-red-50'}><Trash2 className="w-3.5 h-3.5 mr-1" /> Cancel</button>
+        )}
+        {row.status === 'delivered' && row.payment_status === 'paid' && (
+          <button onClick={async () => { if (await confirmAction({ title: 'Refund Order', text: `Refund ${fmtSAR(row.total)} to the customer?`, confirmText: 'Refund', variant: 'destructive' })) { setBusyId(row.order_code); try { await api.adminShopRefund(row.order_code); notifySuccess('Refund processed'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === row.order_code} className={btnGhost + ' !text-xs text-red-600 hover:bg-red-50'}><Undo2 className="w-3.5 h-3.5 mr-1" /> Refund</button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" data-tick={tick}>
+        <Stat label="Stores" value={0} icon={Store} />
+        <Stat label="Live Orders" value={0} tone="orange" accent icon={ClipboardList} />
+        <Stat label="Payments to Verify" value={0} icon={ShieldCheck} />
+        <Stat label="Refunds Owed" value={0} tone="red" icon={Undo2} />
+        <Stat label="Out of Stock" value={0} tone="red" icon={AlertTriangle} />
+      </div>
+
+      <div className="flex gap-2 overflow-x-auto pb-1 -mx-3 px-3 sm:-mx-5 sm:px-5 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8 xl:mx-0 xl:px-0 no-scrollbar">
+        {SECTIONS.map((t) => (
           <button
-            key={id}
-            onClick={() => setSection(id)}
-            className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-bold border transition-colors ${
-              section === id ? 'bg-brand-orange text-white border-brand-orange' : 'bg-white text-brand-grey border-brand-border'
-            }`}
+            key={t.id}
+            type="button"
+            onClick={() => setActiveTab(t.id)}
+            className={`snap-start shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-bold border cursor-pointer ${activeTab === t.id ? 'bg-brand-black text-white border-brand-black' : 'bg-white text-brand-grey border-brand-border'}`}
           >
-            <Icon className="w-4 h-4" /> {label}
+            <t.icon className="w-4 h-4" />
+            <span className="hidden sm:inline">{t.label}</span>
           </button>
         ))}
       </div>
 
-      {section === 'stores' && (
-        <StoresSection
-          stores={stores}
-          onChanged={load}
-          onOpenCatalogue={(s) => {
-            setSelectedStore(s.id);
-            setSection('catalogue');
-          }}
+      {activeTab === 'stores' && (
+        <DataTable
+          columns={storeColumns}
+          fetchFn={fetchStores}
+          rowKey="id"
+          serverSide={true}
+          initialPage={1}
+          initialLimit={25}
+          initialSortBy="created_at"
+          initialSortOrder="desc"
+          initialFilters={{}}
+          showExport={true}
+          exportFilename="stores"
+          maxHeight="70vh"
+          emptyMessage="No stores found"
+          emptyIcon={Store}
+          expandable={true}
+          renderExpanded={renderStoreExpanded}
         />
       )}
-      {section === 'catalogue' && (
-        <CatalogueSection stores={stores} selectedStore={selectedStore} onSelectStore={setSelectedStore} />
+
+      {activeTab === 'catalogue' && (
+        <div className="space-y-3">
+          {catalogueStore && (
+            <div className="flex items-center gap-3 p-3 bg-brand-surface/50 rounded-xl">
+              <PackageIcon className="w-5 h-5 text-brand-orange" />
+              <div className="flex-1">
+                <p className="font-semibold">{catalogueStore.name}</p>
+                <p className="text-sm text-brand-grey">Managing products and net prices</p>
+              </div>
+              <button onClick={() => { setViewingCatalogue(null); setCatalogueStore(null); }} className={btnGhost + ' !text-xs'}><X className="w-3.5 h-3.5" /> Close</button>
+            </div>
+          )}
+          {catalogueStore ? (
+            <DataTable
+              columns={catalogueColumns}
+              fetchFn={fetchCatalogue}
+              rowKey="id"
+              serverSide={true}
+              initialPage={1}
+              initialLimit={50}
+              initialSortBy="name"
+              initialSortOrder="asc"
+              initialFilters={{}}
+              showExport={true}
+              exportFilename="catalogue"
+              filterFields={catalogueFilterFields}
+              maxHeight="70vh"
+              emptyMessage="No products found"
+              emptyIcon={PackageIcon}
+            />
+          ) : (
+            <EmptyState
+              icon={PackageIcon}
+              title="Select a store"
+              desc="Click the catalogue button on a store row to manage its products and net prices."
+            />
+          )}
+        </div>
       )}
-      {section === 'orders' && <OrdersSection onChanged={load} />}
-      {section === 'inventory' && <InventorySection stores={stores} />}
-      {section === 'settlement' && <SettlementSection />}
+
+      {activeTab === 'orders' && (
+        <DataTable
+          columns={orderColumns}
+          fetchFn={fetchOrders}
+          rowKey="order_code"
+          serverSide={true}
+          initialPage={1}
+          initialLimit={25}
+          initialSortBy="created_at"
+          initialSortOrder="desc"
+          initialFilters={{ status: '', payment_status: '' }}
+          showExport={true}
+          exportFilename="shop-orders"
+          filterFields={orderFilterFields}
+          maxHeight="70vh"
+          emptyMessage="No orders found"
+          emptyIcon={Inbox}
+          expandable={true}
+          renderExpanded={renderOrderExpanded}
+        />
+      )}
+
+      {activeTab === 'inventory' && (
+        <DataTable
+          columns={inventoryColumns}
+          fetchFn={fetchInventory}
+          rowKey="id"
+          serverSide={true}
+          initialPage={1}
+          initialLimit={50}
+          initialSortBy="stock_quantity"
+          initialSortOrder="asc"
+          initialFilters={{}}
+          showExport={true}
+          exportFilename="inventory"
+          filterFields={inventoryFilterFields}
+          maxHeight="70vh"
+          emptyMessage="No inventory items found"
+          emptyIcon={Boxes}
+        />
+      )}
+
+      {activeTab === 'refunds' && (
+        <DataTable
+          columns={refundColumns}
+          fetchFn={fetchRefunds}
+          rowKey="orderCode"
+          serverSide={true}
+          initialPage={1}
+          initialLimit={25}
+          initialSortBy="cancelled_at"
+          initialSortOrder="desc"
+          initialFilters={{}}
+          showExport={true}
+          exportFilename="shop-refunds"
+          maxHeight="70vh"
+          emptyMessage="No refunds pending"
+          emptyIcon={Undo2}
+        />
+      )}
+
+      {activeTab === 'settlement' && (
+        <SettlementTab onRefresh={() => setTick(t => t + 1)} />
+      )}
+
+      {editingStore && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-auto bg-white rounded-2xl shadow-xl animate-in fade-in zoom-in-95">
+            <div className="sticky top-0 bg-white border-b border-brand-border p-4 rounded-t-2xl flex items-center justify-between">
+              <h2 className="text-lg font-semibold">Edit Store</h2>
+              <button onClick={() => setEditingStore(null)} className="p-2 rounded-lg hover:bg-brand-surface"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={async (e) => { e.preventDefault(); if (storeForm.is_active && (!Number.isFinite(Number(storeForm.lat)) || !Number.isFinite(Number(storeForm.lng)) || storeForm.lat === null || storeForm.lng === null || storeForm.lat === '' || storeForm.lng === '')) { notifyError('Set the real store latitude and longitude before activating it.'); return; } setStoreFormBusy(true); try { await api.adminShopUpdateStore(editingStore.id, { ...storeForm, lat: storeForm.lat === '' ? null : Number(storeForm.lat), lng: storeForm.lng === '' ? null : Number(storeForm.lng), badge: storeForm.badge || null }); notifySuccess('Store updated'); setEditingStore(null); setTick(t => t + 1); } catch (err) { notifyError(err.details?.length ? err.details.map(detail => typeof detail === 'string' ? detail : JSON.stringify(detail)).join('; ') : err.message); } finally { setStoreFormBusy(false); }}} className="p-4 space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Name"><input value={storeForm.name} onChange={(e) => setStoreForm(f => ({ ...f, name: e.target.value }))} className={inputClass} required /></Field>
+                <Field label="Category"><input value={storeForm.cuisine_type} onChange={(e) => setStoreForm(f => ({ ...f, cuisine_type: e.target.value }))} className={inputClass} /></Field>
+                <Field label="Description" colSpan={2}><textarea value={storeForm.description} onChange={(e) => setStoreForm(f => ({ ...f, description: e.target.value }))} className={inputClass} rows={3} /></Field>
+                <Field label="Address" colSpan={2}><input value={storeForm.address} onChange={(e) => setStoreForm(f => ({ ...f, address: e.target.value }))} className={inputClass} /></Field>
+                <Field label="Street"><input value={storeForm.street} onChange={(e) => setStoreForm(f => ({ ...f, street: e.target.value }))} className={inputClass} /></Field>
+                <Field label="Building #"><input value={storeForm.building_number} onChange={(e) => setStoreForm(f => ({ ...f, building_number: e.target.value }))} className={inputClass} /></Field>
+                <Field label="Latitude"><input type="number" step="any" value={storeForm.lat} onChange={(e) => setStoreForm(f => ({ ...f, lat: e.target.value }))} className={inputClass} /></Field>
+                <Field label="Longitude"><input type="number" step="any" value={storeForm.lng} onChange={(e) => setStoreForm(f => ({ ...f, lng: e.target.value }))} className={inputClass} /></Field>
+                <Field label="Credit Limit"><input type="number" value={storeForm.credit_limit} onChange={(e) => setStoreForm(f => ({ ...f, credit_limit: Number(e.target.value) }))} className={inputClass} /></Field>
+                <Field label="Active"><label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={storeForm.is_active} onChange={(e) => setStoreForm(f => ({ ...f, is_active: e.target.checked }))} /> Yes</label></Field>
+                <Field label="Featured"><label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={storeForm.is_featured} onChange={(e) => setStoreForm(f => ({ ...f, is_featured: e.target.checked }))} /> Yes</label></Field>
+                <Field label="Badge"><input value={storeForm.badge} onChange={(e) => setStoreForm(f => ({ ...f, badge: e.target.value }))} className={inputClass} placeholder="e.g. Popular, New" /></Field>
+              </div>
+              <div className="pt-4 border-t border-brand-border flex justify-end gap-2">
+                <button type="button" onClick={() => setEditingStore(null)} className={btnGhost}>Cancel</button>
+                <button type="submit" disabled={storeFormBusy} className={btnPrimary}><Spinner className="w-4 h-4" /> Save</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {stcPayLightbox && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4" onClick={() => setStcPayLightbox(null)}>
+          <img src={stcPayLightbox.stc_pay_screenshot_url} alt="STC Pay screenshot" className="max-w-full max-h-full rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()} />
+        </div>
+      )}
+
+      {ownerFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6 animate-in fade-in zoom-in-95">
+            <div className="flex items-start gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center shrink-0"><Lock className="w-5 h-5 text-amber-600" /></div>
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900">Owner Account for {ownerFor.name}</h3>
+                <p className="text-sm text-gray-500 mt-1">Create or reset the owner's password. Give it to them in person.</p>
+              </div>
+            </div>
+            {!ownerFor.ownerId ? (
+              <form onSubmit={async (e) => { e.preventDefault(); if (ownerForm.password.length < MIN_OWNER_PASSWORD) return notifyError(`Password must be at least ${MIN_OWNER_PASSWORD} characters.`); setBusyId(ownerFor.id); try { await api.adminShopSetOwner(ownerFor.id, ownerForm); notifySuccess('Owner account created and linked'); setOwnerFor(null); setOwnerForm({ email: '', password: '', full_name: '', phone: '' }); setTick(t => t + 1); } catch {} finally { setBusyId(null); }}} className="space-y-3">
+                <PasswordInput required value={ownerForm.password} onChange={(e) => setOwnerForm(f => ({ ...f, password: e.target.value }))} autoComplete="new-password" placeholder={`Password (min ${MIN_OWNER_PASSWORD} chars)`} />
+                <div className="flex gap-2"><button type="submit" disabled={busyId === ownerFor.id} className={btnPrimary + ' flex-1'}>Create & Link Account</button><button type="button" onClick={() => setOwnerFor(null)} className={btnGhost + ' flex-1'}>Cancel</button></div>
+              </form>
+            ) : (
+              <form onSubmit={async (e) => { e.preventDefault(); if (ownerPassword.length < MIN_OWNER_PASSWORD) return notifyError(`Password must be at least ${MIN_OWNER_PASSWORD} characters.`); setBusyId(ownerFor.id); try { await api.adminShopSetOwnerPassword(ownerFor.id, { password: ownerPassword }); notifySuccess('Owner password updated'); setOwnerFor(null); setOwnerPassword(''); setTick(t => t + 1); } catch {} finally { setBusyId(null); }}} className="space-y-3">
+                <PasswordInput required value={ownerPassword} onChange={(e) => setOwnerPassword(e.target.value)} autoComplete="new-password" placeholder={`New password (min ${MIN_OWNER_PASSWORD} chars)`} />
+                <div className="flex gap-2"><button type="submit" disabled={busyId === ownerFor.id} className={btnPrimary + ' flex-1'}>Set New Password</button><button type="button" onClick={() => setOwnerFor(null)} className={btnGhost + ' flex-1'}>Close</button></div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

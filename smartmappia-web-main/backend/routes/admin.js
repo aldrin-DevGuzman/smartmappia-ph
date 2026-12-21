@@ -18,6 +18,16 @@ const {
   reviewDriverDocument,
 } = require('../controllers/adminController');
 const food = require('../controllers/food/adminFoodController');
+const hours = require('../controllers/merchantHoursController');
+const errors = require('../controllers/adminErrorsController');
+const supers = require('../controllers/adminAdminsController');
+
+// Opening-hours payloads. The windows themselves are validated in
+// lib/merchantHours.js — this only keeps the shape sane before it gets there.
+const HOURS_BODY = {
+  hours: { type: 'array', itemType: 'object', maxItems: 50, required: true },
+};
+const ACCEPTING_BODY = { accepting_orders: { type: 'boolean', required: true } };
 
 // Every admin route requires an authenticated admin (Supabase JWT, role admin).
 router.use(requireAdmin);
@@ -47,6 +57,76 @@ router.post(
 router.get('/drivers/:driverId/documents', listDriverDocuments);
 router.post('/drivers/:driverId/documents/:docId/review', reviewDriverDocument);
 
+// --- Backend error log (migration 0042) -------------------------------
+// error_logs is revoked from anon/authenticated, so this router is the
+// only path to it. /summary before /:id, or 'summary' matches as an id.
+router.get('/errors', errors.listErrors);
+router.get('/errors/summary', errors.errorSummary);
+router.get('/errors/:id', errors.getError);
+router.post(
+  '/errors/:id/resolve',
+  validateBody({ resolved: { type: 'boolean' } }),
+  errors.resolveError
+);
+
+// --- Admin account management (was super admin only, migration 0043) ----
+// Any admin may manage admin accounts and platform settings; the router-wide
+// requireAdmin above is the only gate. Self-deactivation, demoting the last
+// super admin, and ADMIN_EMAILS accounts are still refused in the controller.
+//
+// Note the ordering rule from the errors section applies here too:
+// /login-events/summary is declared before any /login-events/:id would be.
+const ADMIN_BODY = {
+  full_name: { type: 'string', required: true, maxLength: 120 },
+  mobile_number: { type: 'string', maxLength: 30, nullable: true },
+  whatsapp_number: { type: 'string', maxLength: 30, nullable: true },
+  is_super_admin: { type: 'boolean' },
+};
+
+router.get('/admins', supers.listAdmins);
+router.post(
+  '/admins',
+  validateBody({ email: { type: 'string', required: true, maxLength: 254 }, ...ADMIN_BODY }),
+  supers.createAdmin
+);
+// full_name is required on create but optional on edit, so the schema is
+// the same shape with the requirement dropped rather than a second copy.
+router.patch(
+  '/admins/:id',
+  validateBody({ ...ADMIN_BODY, full_name: { type: 'string', maxLength: 120 } }),
+  supers.updateAdmin
+);
+router.post('/admins/:id/password', supers.resetAdminPassword);
+router.post('/admins/:id/deactivate', supers.deactivateAdmin);
+router.post('/admins/:id/reactivate', supers.reactivateAdmin);
+
+// Readable by any admin (knowing the distance limit is not privileged),
+// writable by any admin.
+router.get('/settings', supers.getSettings);
+router.patch(
+  '/settings',
+  validateBody({
+    max_distance_km: { type: 'number', min: 0.1, max: 100000, nullable: true },
+    stcpay_enabled: { type: 'boolean' },
+  }),
+  supers.updateSettings
+);
+
+router.get('/login-events/summary', supers.loginEventSummary);
+router.get('/login-events', supers.listLoginEvents);
+
+// --- User Accounts (all roles) -----------------------------------------
+// Any admin may view and manage all user accounts (passenger, driver, merchant, admin).
+const USER_ROLE_BODY = {
+  role: { type: 'string', required: true, enum: ['passenger', 'driver', 'merchant', 'admin'] },
+};
+
+router.get('/users', supers.listAllUsers);
+router.patch('/users/:id/role', validateBody(USER_ROLE_BODY), supers.updateUserRole);
+router.post('/users/:id/deactivate', supers.deactivateUser);
+router.post('/users/:id/reactivate', supers.reactivateUser);
+router.post('/users/:id/password', supers.resetUserPassword);
+
 // --- Food Delivery oversight (PRD: merchant credit + reconciliation) ---
 // Restaurants are onboarded by ADMINS: they contact SmartMappia, an admin
 // creates the restaurant, imports the menu/prices/photos, links the owner's
@@ -57,6 +137,8 @@ const ADMIN_MERCHANT_FIELDS = {
   description: { type: 'string', maxLength: 1000, nullable: true },
   logo_url: { type: 'string', maxLength: 500, nullable: true },
   address: { type: 'string', maxLength: 500, nullable: true },
+  street: { type: 'string', maxLength: 200, nullable: true },
+  building_number: { type: 'string', maxLength: 100, nullable: true },
   // Location is mandatory: absent keys are fine on a partial PATCH, but an
   // explicit null (clearing the pin) is rejected. Create requires both; a
   // merchant cannot be listed without a pin (see adminFoodController).
@@ -86,6 +168,10 @@ const ADMIN_CATEGORY_FIELDS = {
 };
 
 router.get('/food/overview', food.getOverview);
+// The refund queue. Nothing here moves money — it is the list of orders
+// that were cancelled or rejected while still marked paid, so a refund
+// owed cannot be lost track of between the cancel and the transfer.
+router.get('/food/refunds', food.listRefunds);
 router.get('/food/merchants', food.listMerchants);
 router.post(
   '/food/merchants',
@@ -121,15 +207,26 @@ router.post(
   food.createMerchantImageUploadUrl
 );
 // Owner account provisioning (contract-signing step): create/reuse + link the
-// owner's account and grant it the merchant role.
+// owner's account, set the password the admin chose, and grant it the merchant
+// role. The password is permanent and admin-issued — the platform sends no
+// mail, so there is no self-service reset for merchants.
 router.post(
   '/food/merchants/:id/owner',
   validateBody({
     email: { type: 'string', required: true, maxLength: 200 },
+    password: { type: 'string', required: true, maxLength: 128 },
     full_name: { type: 'string', maxLength: 120, nullable: true },
     phone: { type: 'string', maxLength: 40, nullable: true },
   }),
   food.setMerchantOwner
+);
+// Recovery: re-issue the owner's password (admin-driven, no reset email).
+router.post(
+  '/food/merchants/:id/owner/password',
+  validateBody({
+    password: { type: 'string', required: true, maxLength: 128 },
+  }),
+  food.setMerchantOwnerPassword
 );
 // Menu import + moderation (any restaurant)
 router.get('/food/merchants/:id/menu', food.getMerchantMenu);
@@ -210,6 +307,7 @@ router.get('/food/orders/:code/photos', food.getOrderPhotos);
 const shop = require('../controllers/shop/adminShopController');
 
 router.get('/shop/overview', shop.getOverview);
+router.get('/shop/refunds', shop.listRefunds);
 
 // --- Stores ---
 router.get('/shop/stores', shop.listStores);
@@ -221,11 +319,16 @@ router.post(
     description: { type: 'string', maxLength: 2000, nullable: true },
     logo_url: { type: 'string', maxLength: 500, nullable: true },
     address: { type: 'string', maxLength: 500, nullable: true },
+    street: { type: 'string', maxLength: 200, nullable: true },
+    building_number: { type: 'string', maxLength: 100, nullable: true },
     lat: { type: 'number', min: -90, max: 90, nullable: true },
     lng: { type: 'number', min: -180, max: 180, nullable: true },
     is_active: { type: 'boolean' },
     is_featured: { type: 'boolean' },
-    badge: { type: 'string', maxLength: 40, nullable: true },
+    // The same four values ADMIN_MERCHANT_FIELDS uses. It was a free
+    // 40-char string here while the DB has merchants_badge_chk (0015),
+    // so anything else was a 500 instead of a 400.
+    badge: { type: 'string', enum: ['top_rated', 'popular', 'new', 'trending'], nullable: true },
     credit_limit: { type: 'number', min: 0, max: 1000000 },
     // `vertical` is deliberately absent: the controller pins it to 'shop'
     // so this endpoint can never mint a restaurant.
@@ -240,11 +343,16 @@ router.patch(
     description: { type: 'string', maxLength: 2000, nullable: true },
     logo_url: { type: 'string', maxLength: 500, nullable: true },
     address: { type: 'string', maxLength: 500, nullable: true },
+    street: { type: 'string', maxLength: 200, nullable: true },
+    building_number: { type: 'string', maxLength: 100, nullable: true },
     lat: { type: 'number', min: -90, max: 90, nullable: true },
     lng: { type: 'number', min: -180, max: 180, nullable: true },
     is_active: { type: 'boolean' },
     is_featured: { type: 'boolean' },
-    badge: { type: 'string', maxLength: 40, nullable: true },
+    // The same four values ADMIN_MERCHANT_FIELDS uses. It was a free
+    // 40-char string here while the DB has merchants_badge_chk (0015),
+    // so anything else was a 500 instead of a 400.
+    badge: { type: 'string', enum: ['top_rated', 'popular', 'new', 'trending'], nullable: true },
     credit_limit: { type: 'number', min: 0, max: 1000000 },
   }),
   shop.updateStore
@@ -264,6 +372,16 @@ router.post(
   }),
   shop.replenishCredit
 );
+// --- Opening hours + "closed now" (shared by both verticals, 0038) ---
+// Same handlers for /food/merchants/:id and /shop/stores/:id: merchant_hours
+// is one table and the id identifies the vertical on its own.
+router.get('/food/merchants/:id/hours', hours.adminGetHours);
+router.put('/food/merchants/:id/hours', validateBody(HOURS_BODY), hours.adminSetHours);
+router.patch('/food/merchants/:id/accepting-orders', validateBody(ACCEPTING_BODY), hours.adminSetAccepting);
+router.get('/shop/stores/:id/hours', hours.adminGetHours);
+router.put('/shop/stores/:id/hours', validateBody(HOURS_BODY), hours.adminSetHours);
+router.patch('/shop/stores/:id/accepting-orders', validateBody(ACCEPTING_BODY), hours.adminSetAccepting);
+
 router.post(
   '/shop/stores/:id/image/signed-url',
   validateBody({
@@ -277,10 +395,18 @@ router.post(
   '/shop/stores/:id/owner',
   validateBody({
     email: { type: 'string', required: true, maxLength: 200 },
+    password: { type: 'string', required: true, maxLength: 128 },
     full_name: { type: 'string', maxLength: 160, nullable: true },
     phone: { type: 'string', maxLength: 40, nullable: true },
   }),
   shop.setStoreOwner
+);
+router.post(
+  '/shop/stores/:id/owner/password',
+  validateBody({
+    password: { type: 'string', required: true, maxLength: 128 },
+  }),
+  shop.setStoreOwnerPassword
 );
 
 // --- Catalogue (net_price lives here) ---

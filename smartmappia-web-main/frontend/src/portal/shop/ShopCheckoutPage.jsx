@@ -12,7 +12,8 @@
 // ---------------------------------------------------------------------
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Banknote, Smartphone, AlertTriangle } from 'lucide-react';
+import { Banknote, Smartphone, AlertTriangle, CreditCard } from 'lucide-react';
+import useCardAvailable from '../lib/useCardAvailable';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/AuthProvider';
 import { fmtSAR } from '../lib/constants';
@@ -35,7 +36,19 @@ const PAY_METHODS = [
   },
 ];
 
+// See the note in food/FoodCheckoutPage.jsx - same rule, same server check.
+const CARD_METHOD = {
+  id: 'tap',
+  label: 'Card',
+  hint: 'Pay now with a card, Apple Pay or mada',
+  icon: CreditCard,
+};
+
 export default function ShopCheckoutPage() {
+  // Card is offered only when the gateway is live; the server re-checks on
+  // create, because a picker is a suggestion and a stale tab is not evidence.
+  const cardOn = useCardAvailable();
+  const payMethods = cardOn ? [...PAY_METHODS, CARD_METHOD] : PAY_METHODS;
   const [params] = useSearchParams();
   const storeId = params.get('s') || '';
   const navigate = useNavigate();
@@ -45,6 +58,8 @@ export default function ShopCheckoutPage() {
   const [loading, setLoading] = useState(true);
   const [address, setAddress] = useState('');
   const [point, setPoint] = useState(null);
+  const [street, setStreet] = useState('');
+  const [buildingNumber, setBuildingNumber] = useState('');
   const [phone, setPhone] = useState(profile?.mobile || '');
   const [method, setMethod] = useState('stcpay');
   const [busy, setBusy] = useState(false);
@@ -75,6 +90,9 @@ export default function ShopCheckoutPage() {
   async function placeOrder() {
     if (!address.trim()) return setError('Please set your delivery address.');
     if (!point) return setError('Please drop a pin on your delivery location.');
+    if (!street.trim() || !buildingNumber.trim()) {
+      return setError('Please enter the street and building / house number so the rider can find you.');
+    }
 
     setError(null);
     setBusy(true);
@@ -85,6 +103,8 @@ export default function ShopCheckoutPage() {
           delivery_address: address.trim(),
           delivery_lat: point.lat,
           delivery_lng: point.lng,
+          delivery_street: street.trim(),
+          delivery_building: buildingNumber.trim(),
           contact_phone: phone || null,
           payment_method: method,
         },
@@ -152,9 +172,14 @@ export default function ShopCheckoutPage() {
           placeholder="Search nearby places, streets, or districts"
           address={address}
           coords={point}
-          onChange={({ address: nextAddress, coords: nextCoords }) => {
+          street={street}
+          buildingNumber={buildingNumber}
+          requireStreetAndBuilding
+          onChange={({ address: nextAddress, coords: nextCoords, street: nextStreet, buildingNumber: nextBuilding }) => {
             setAddress(nextAddress || '');
             setPoint(nextCoords || null);
+            setStreet(nextStreet || '');
+            setBuildingNumber(nextBuilding || '');
           }}
         />
       </Card>
@@ -173,7 +198,7 @@ export default function ShopCheckoutPage() {
 
       <p className="font-bold text-brand-black mb-2">Payment method</p>
       <div className="space-y-2 mb-4">
-        {PAY_METHODS.map((m) => {
+        {payMethods.map((m) => {
           const Icon = m.icon;
           return (
             <button

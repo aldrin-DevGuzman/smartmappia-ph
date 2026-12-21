@@ -7,12 +7,18 @@
 //   * subtotal = Σ(unit_price × quantity), must be >= 30 SAR
 //   * per-item platform margin: 5 SAR (meal_package),
 //     3 SAR (drink_dessert_addon)
-//   * delivery fee: flat 10 SAR within 15 km (3-month promo);
-//     outside the radius checkout is rejected for now
-//   * VAT: 15% charged ON TOP of (subtotal + delivery_fee) — both the food
-//     and the delivery service are taxable supplies in KSA
-//   * total = subtotal + delivery_fee + vat (the margin is charged to the
-//     MERCHANT's credit on accept, not to the customer)
+//   * delivery fee: flat 10 SAR within 15 km (3-month promo), plus
+//     0.25 SAR per km beyond it; past 50 km checkout is rejected
+//   * VAT: 15% charged ON TOP of the subtotal only. The delivery fee is
+//     outside the taxable base — a customer paying 100 for food and 10 for
+//     delivery is taxed on the 100.
+//   * of the delivery fee, the driver keeps 90% and the platform 10%
+//   * total = subtotal + delivery_fee + vat
+//
+// The margin is NOT a customer-facing line and is NOT billed to the merchant
+// separately. It is collected once, at checkout: it already sits inside the
+// list price, and the merchant is paid subtotal - margin. Accepting an order
+// used to also charge it to merchants.credit_used, which billed it twice.
 //
 // The minimum-order test runs on the EX-VAT subtotal, and the merchant's
 // payout/margin math never sees VAT — it is the platform's liability to
@@ -20,10 +26,9 @@
 // ---------------------------------------------------------------------
 const { config } = require('./config');
 const { vatFor } = require('./vat');
+const { surchargeFor, exceedsMaxRadius, driverShareOf } = require('./deliveryPricing');
 
-function round2(n) {
-  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-}
+const { round2 } = require('./money');
 
 // Margin the platform earns on one unit of an item, by menu_items.item_type.
 // This is the FALLBACK now: only used when an item has no explicit net price.
@@ -47,7 +52,13 @@ function markupPerUnit({ unitPrice, netPrice, itemType }) {
     const markup = round2(Number(unitPrice) - Number(netPrice));
     return markup < 0 ? 0 : markup;
   }
-  return marginForItemType(itemType);
+  // Clamp the flat fallback to the unit price too. The net_price branch
+  // above cannot go negative, but the fallback compared against nothing --
+  // so an item priced below its own flat margin (live: BOTTLED WATER at
+  // 1.99 against a 3.00 drink margin) charged the merchant MORE than the
+  // line earned, driving `subtotal - markup` negative with nothing
+  // downstream rejecting it.
+  return Math.min(marginForItemType(itemType), round2(Number(unitPrice)));
 }
 
 // Price a whole order from trusted inputs (fresh DB menu rows + a distance
@@ -55,11 +66,16 @@ function markupPerUnit({ unitPrice, netPrice, itemType }) {
 //
 //   items: [{ menuItemId, name, unitPrice, quantity, itemType }]
 //   distanceKm: haversine merchant -> delivery point, or null when either
-//               side has no coordinates (fee stays at the flat promo rate).
+//               side has no coordinates (fee stays at the flat promo rate,
+//               with no surcharge — a null distance is never guessed at).
 //
-// Returns { ok: true, subtotal, marginTotal, deliveryFee, total, lines }
+// Returns { ok: true, subtotal, marginTotal, baseDeliveryFee,
+//           deliverySurcharge, deliveryFee, vatRate, vatAmount, total, lines }
 // or      { ok: false, failureReason: 'min_order' | 'outside_radius', ... }.
-function priceOrder({ items, distanceKm }) {
+// maxRadiusKm: the admin-set limit from lib/settings.js, or null for no
+// limit. Defaults to the env value so callers that have not resolved the
+// setting (and the money tests) keep the pre-0043 behaviour.
+function priceOrder({ items, distanceKm, maxRadiusKm = config.delivery.maxRadiusKm }) {
   const lines = items.map((item) => {
     const quantity = Math.trunc(Number(item.quantity));
     const unitPrice = round2(item.unitPrice);
@@ -94,20 +110,47 @@ function priceOrder({ items, distanceKm }) {
     };
   }
 
-  if (distanceKm != null && distanceKm > config.food.radiusKm) {
+  // The cut-off is the MAX radius, not the free one: past config.food.radiusKm
+  // we still deliver, we just charge for the extra kilometres.
+  if (exceedsMaxRadius(distanceKm, maxRadiusKm)) {
     return {
       ok: false,
       failureReason: 'outside_radius',
       distanceKm: round2(distanceKm),
-      radiusKm: config.food.radiusKm,
+      maxRadiusKm,
+      // Kept for callers still reading the old field name.
+      radiusKm: maxRadiusKm,
     };
   }
 
-  const deliveryFee = round2(config.food.deliveryFeeSar);
-  const { vatRate, vatAmount } = vatFor(subtotal + deliveryFee);
+  const baseDeliveryFee = round2(config.food.deliveryFeeSar);
+  const { surcharge: deliverySurcharge } = surchargeFor(distanceKm);
+  const deliveryFee = round2(baseDeliveryFee + deliverySurcharge);
+
+  // Delivery is outside the VAT base, so the surcharge is too — it lives
+  // inside deliveryFee. Only the goods are taxed.
+  const { vatRate, vatAmount } = vatFor(subtotal);
   const total = round2(subtotal + deliveryFee + vatAmount);
 
-  return { ok: true, subtotal, marginTotal, deliveryFee, vatRate, vatAmount, total, lines };
+  // What the driver earns for this run. Snapshotted onto the order rather
+  // than recomputed later: repricing the split must never restate a delivery
+  // already made, nor a cash balance already owed against it.
+  const { driverFee, driverFeeRate } = driverShareOf(deliveryFee);
+
+  return {
+    ok: true,
+    subtotal,
+    marginTotal,
+    baseDeliveryFee,
+    deliverySurcharge,
+    deliveryFee,
+    driverFee,
+    driverFeeRate,
+    vatRate,
+    vatAmount,
+    total,
+    lines,
+  };
 }
 
 // Credit state after (hypothetically) charging `marginTotal` to a merchant.

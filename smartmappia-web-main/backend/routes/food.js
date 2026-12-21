@@ -9,6 +9,7 @@ const {
   foodCheckoutLimiter,
   foodPayLimiter,
   foodEventsLimiter,
+  cardChargeLimiter,
 } = require('../middleware/rateLimiters');
 const { listRestaurants, getRestaurant } = require('../controllers/food/restaurantsController');
 const {
@@ -24,8 +25,7 @@ const {
   getPaymentInfo,
   createPayUploadUrl,
   recordPayment,
-  createTapCharge,
-  tapWebhook,
+  createCardCharge,
   updateOrderContact,
 } = require('../controllers/food/ordersController');
 const { recordEvent } = require('../controllers/food/eventsController');
@@ -67,10 +67,13 @@ router.post(
     delivery_address: { type: 'string', required: true, maxLength: 500 },
     delivery_lat: { type: 'number', required: true, min: -90, max: 90 },
     delivery_lng: { type: 'number', required: true, min: -180, max: 180 },
+    delivery_street: { type: 'string', required: true, maxLength: 200 },
+    delivery_building: { type: 'string', required: true, maxLength: 100 },
     contact_phone: { type: 'string', maxLength: 40, nullable: true },
-    // Food is STC Pay only for now. Tap arrives via the gated
-    // /orders/:code/tap-charge endpoint, never as a checkout method.
-    payment_method: { type: 'string', enum: ['stcpay'] },
+    // Food is STC Pay only at ORDER CREATION. Card is chosen on the payment
+    // step via /orders/:code/charge, never as a checkout method, so an order
+    // can never be created against a gateway that might be unconfigured.
+    payment_method: { type: 'string', enum: ['stcpay', 'tap'] },
   }),
   checkout
 );
@@ -112,7 +115,20 @@ router.post(
   }),
   recordPayment
 );
-router.post('/orders/:code/tap-charge', requireAuth, foodPayLimiter, createTapCharge);
+// Card payment (new card, saved card, or Apple Pay). Tighter limiter than
+// the proof endpoints: a saved-card charge can capture without any human
+// step, so this is the one food endpoint that can move money unattended.
+router.post(
+  '/orders/:code/charge',
+  requireAuth,
+  cardChargeLimiter,
+  idempotent,
+  validateBody({
+    saved_method_id: { type: 'string', maxLength: 60, nullable: true },
+    save_card: { type: 'boolean' },
+  }),
+  createCardCharge
+);
 
 // Rate the delivery rider (1-5 stars) after the order is delivered.
 router.post(
@@ -125,8 +141,9 @@ router.post(
   rateFoodDriver
 );
 
-// Signed gateway webhook — the source of truth for Tap charges.
-router.post('/webhooks/tap', tapWebhook);
+// The Tap webhook used to be mounted here per vertical. There is now one
+// handler for all three at POST /api/payments/webhooks/tap — see
+// routes/payments.js. Tap is configured with that URL on every charge.
 
 // --- Client analytics events (anonymous allowed, whitelisted names) ---
 router.post(

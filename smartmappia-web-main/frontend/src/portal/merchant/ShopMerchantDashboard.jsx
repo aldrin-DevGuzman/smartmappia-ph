@@ -9,6 +9,7 @@
 // in two places rather than a UI convention.
 // ---------------------------------------------------------------------
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import CategoryFilter from './CategoryFilter';
 import {
   Package,
   Plus,
@@ -23,8 +24,12 @@ import { api } from '../lib/api';
 import { useBroadcast } from '../lib/useBroadcast';
 import { fmtSAR, TONE_CLASSES } from '../lib/constants';
 import { notifyError, notifySuccess, confirmAction } from '../lib/notify';
+import { startUrgentAlert, acknowledgeUrgentAlert } from '../lib/alertSound';
 import { Card, Field, Spinner, inputClass, btnPrimary, btnGhost } from '../components/ui';
+import ImageUploadField from '../components/ImageUploadField';
+import StoreHoursEditor from '../components/StoreHoursEditor';
 import MerchantLayout from './MerchantLayout';
+import NewOrderAlertBar from '../components/NewOrderAlertBar';
 import ShopMerchantOrders from './ShopMerchantOrders';
 import LocationPicker from '../components/LocationPicker';
 
@@ -145,6 +150,18 @@ function OverviewTab({ store, analytics }) {
 
 // --- Products ---------------------------------------------------------
 function ProductsTab({ products, categories, onSaved, onDeleted }) {
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const categoryOptions = categories.map((category) => ({
+    value: category.id,
+    label: category.name,
+    count: products.filter((product) => product.category_id === category.id).length,
+  })).filter((category) => category.count > 0);
+  const uncategorizedCount = products.filter((product) => !product.category_id || !categories.some((category) => category.id === product.category_id)).length;
+  if (uncategorizedCount) categoryOptions.push({ value: 'uncategorized', label: 'Uncategorized', count: uncategorizedCount });
+  const visibleProducts = selectedCategory === 'all' ? products : products.filter((product) =>
+    selectedCategory === 'uncategorized'
+      ? !product.category_id || !categories.some((category) => category.id === product.category_id)
+      : product.category_id === selectedCategory);
   const [form, setForm] = useState(emptyProduct);
   const [editingId, setEditingId] = useState(null);
   const [showForm, setShowForm] = useState(false);
@@ -292,12 +309,12 @@ function ProductsTab({ products, categories, onSaved, onDeleted }) {
                   className={inputClass}
                 />
               </Field>
-              <Field label="Image URL">
-                <input
+              <Field label="Product photo">
+                <ImageUploadField
+                  kind="item"
                   value={form.image_url}
-                  onChange={(e) => setForm({ ...form, image_url: e.target.value })}
-                  placeholder="/products/example.jpg"
-                  className={inputClass}
+                  onChange={(url) => setForm({ ...form, image_url: url || '' })}
+                  getSignedUrl={(body) => api.merchantShopImageSignedUrl(body)}
                 />
               </Field>
             </div>
@@ -333,13 +350,17 @@ function ProductsTab({ products, categories, onSaved, onDeleted }) {
           </form>
         )}
 
+        {products.length > 0 && <CategoryFilter options={categoryOptions} selected={selectedCategory} onChange={setSelectedCategory} total={products.length} visible={visibleProducts.length} />}
+
         {products.length === 0 ? (
           <p className="text-sm text-brand-grey text-center py-8">
             No products yet. Add your first one above.
           </p>
+        ) : visibleProducts.length === 0 ? (
+          <p className="text-sm text-brand-grey text-center py-8">No products in this category.</p>
         ) : (
           <div className="space-y-2">
-            {products.map((p) => {
+            {visibleProducts.map((p) => {
               const band = stockBand(p.stock_quantity, p.low_stock_threshold, p.track_stock);
               return (
                 <div
@@ -616,6 +637,8 @@ function BusinessTab({ store, onSaved }) {
     description: store.description || '',
     logo_url: store.logoUrl || '',
     address: store.address || '',
+    street: store.street || '',
+    building_number: store.buildingNumber || '',
     lat: store.lat,
     lng: store.lng,
   });
@@ -629,7 +652,13 @@ function BusinessTab({ store, onSaved }) {
     }
     setBusy(true);
     try {
-      await api.merchantShopUpdateProfile(form);
+      // Blank optional text goes as null, never '' — every other write path
+      // does the same, and mixing the two makes later filters/exports wrong.
+      await api.merchantShopUpdateProfile({
+        ...form,
+        street: form.street.trim() || null,
+        building_number: form.building_number.trim() || null,
+      });
       notifySuccess('Store profile saved');
       onSaved();
     } catch {
@@ -664,11 +693,12 @@ function BusinessTab({ store, onSaved }) {
             className={inputClass}
           />
         </Field>
-        <Field label="Logo URL">
-          <input
+        <Field label="Logo">
+          <ImageUploadField
+            kind="logo"
             value={form.logo_url}
-            onChange={(e) => setForm({ ...form, logo_url: e.target.value })}
-            className={inputClass}
+            onChange={(url) => setForm({ ...form, logo_url: url || '' })}
+            getSignedUrl={(body) => api.merchantShopImageSignedUrl(body)}
           />
         </Field>
         <LocationPicker
@@ -676,10 +706,14 @@ function BusinessTab({ store, onSaved }) {
           placeholder="Search for your store address"
           address={form.address}
           coords={form.lat != null ? { lat: form.lat, lng: form.lng } : null}
-          onChange={({ address, coords }) =>
+          street={form.street}
+          buildingNumber={form.building_number}
+          onChange={({ address, coords, street, buildingNumber }) =>
             setForm((f) => ({
               ...f,
               address: address || '',
+              street: street || '',
+              building_number: buildingNumber || '',
               lat: coords ? coords.lat : null,
               lng: coords ? coords.lng : null,
             }))
@@ -728,11 +762,48 @@ export default function ShopMerchantDashboard() {
 
   // Same per-merchant realtime topic the restaurant dashboard uses — the
   // backend publishes to merchant-<id> for both verticals.
-  useBroadcast(
+  // The parent's load() refetches catalogue + analytics, NOT the order list —
+  // so an open Orders tab used to hear the chime and still show nothing new
+  // until a manual reload. orderPing is what refreshes the tab itself.
+  const [orderPing, setOrderPing] = useState(0);
+  const connected = useBroadcast(
     store ? `merchant-${store.id}` : null,
-    { new_order: () => load(), order_update: () => load(), payment_update: () => load() },
+    {
+      // Sound FIRST, then refresh — see MerchantDashboard for the reasoning.
+      // Keeps ringing until somebody acknowledges it.
+      new_order: (payload) => {
+        startUrgentAlert(payload?.orderCode);
+        setOrderPing((n) => n + 1);
+        load();
+      },
+      // Acknowledge HERE, not only in the orders tab. The tab is mounted just
+      // when it is open and the dashboard opens on Overview, so an admin
+      // accepting on the merchant's behalf left the chime repeating for two
+      // minutes over work already done. Every order_update emit carries
+      // orderCode, and any order_update means it is no longer waiting on us.
+      order_update: (payload) => {
+        acknowledgeUrgentAlert(payload?.orderCode);
+        setOrderPing((n) => n + 1);
+        load();
+      },
+      payment_update: () => { setOrderPing((n) => n + 1); load(); },
+    },
     !!store
   );
+
+  // Realtime is an ACCELERATOR here, not the transport. useBroadcast returns
+  // `connected` precisely so callers can fall back, and the customer tracking
+  // pages already do -- but these dashboards discarded it, so a merchant whose
+  // socket dropped (tablet asleep, Wi-Fi roam, captive portal, Realtime
+  // degraded) stopped receiving orders with a screen that still looked
+  // perfectly healthy. Silence is indistinguishable from "no orders", and the
+  // alarm only rings on events that arrive.
+  useEffect(() => {
+    if (connected) return undefined;
+    const t = setInterval(() => setOrderPing((n) => n + 1), 15000);
+    return () => clearInterval(t);
+  }, [connected]);
+
 
   if (loading) {
     return (
@@ -744,7 +815,12 @@ export default function ShopMerchantDashboard() {
     );
   }
 
-  if (error || !store) {
+  // Only a MISSING STORE is fatal. Every broadcast calls load(), so making
+  // `error` fatal too meant one flaky catalogue or analytics fetch during a
+  // new order tore down the order list AND the alert bar -- leaving the
+  // chime repeating every six seconds with no Silence button and no order
+  // code on screen. A refetch hiccup is a banner, not a dead end.
+  if (!store) {
     return (
       <MerchantLayout activeTab={activeTab} onTabChange={setActiveTab} vertical="shop">
         <Card className="p-8 text-center">
@@ -759,14 +835,43 @@ export default function ShopMerchantDashboard() {
 
   return (
     <MerchantLayout activeTab={activeTab} onTabChange={setActiveTab} vertical="shop">
+      <NewOrderAlertBar onOpenOrders={() => setActiveTab('orders')} />
+      {!connected && (
+        <div
+          role="status"
+          className="mb-4 flex items-center gap-2 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-bold"
+        >
+          Live updates are offline. Checking for new orders every 15 seconds.
+        </div>
+      )}
+      {error && (
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-2 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-bold">
+          Could not refresh: {error}
+          <button onClick={load} className="ml-auto px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-bold cursor-pointer hover:bg-amber-800 transition-colors">
+            Retry
+          </button>
+        </div>
+      )}
       {activeTab === 'overview' && <OverviewTab store={store} analytics={analytics} />}
-      {activeTab === 'orders' && <ShopMerchantOrders store={store} onChanged={load} />}
+      {activeTab === 'orders' && <ShopMerchantOrders store={store} onChanged={load} ping={orderPing} />}
       {activeTab === 'products' && (
         <ProductsTab products={products} categories={categories} onSaved={load} onDeleted={load} />
       )}
       {activeTab === 'categories' && <CategoriesTab categories={categories} onChanged={load} />}
       {activeTab === 'inventory' && <InventoryTab products={products} onChanged={load} />}
-      {activeTab === 'business' && <BusinessTab store={store} onSaved={load} />}
+      {activeTab === 'business' && (
+        <div className="space-y-4">
+          <BusinessTab store={store} onSaved={load} />
+          {/* Separate from the profile form on purpose: these write through
+              their own endpoints, not the profile PATCH whose whitelist stops
+              a store listing itself or clearing its own credit. */}
+          <StoreHoursEditor
+            load={() => api.merchantShopHours()}
+            save={(hours) => api.merchantShopSetHours(hours)}
+            setAccepting={(accepting) => api.merchantShopSetAccepting(accepting)}
+          />
+        </div>
+      )}
     </MerchantLayout>
   );
 }

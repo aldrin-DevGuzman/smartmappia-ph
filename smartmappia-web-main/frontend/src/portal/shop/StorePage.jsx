@@ -13,8 +13,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ShoppingBag, Plus, ShoppingCart, ArrowLeft } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/AuthProvider';
-import { fmtSAR, availabilityMeta, TONE_CLASSES } from '../lib/constants';
+import { fmtSAR, availabilityMeta, TONE_CLASSES, liveProductImage } from '../lib/constants';
 import { PortalShell, Card, Spinner, btnPrimary, btnGhost } from '../components/ui';
+import OpeningHoursCard, { ClosedBanner } from '../components/OpeningHours';
 
 function AvailabilityPill({ band }) {
   if (band === 'in_stock') return null; // the common case needs no shouting
@@ -28,8 +29,10 @@ function AvailabilityPill({ band }) {
   );
 }
 
-function ProductCard({ product, onAdd, busy }) {
-  const soldOut = product.availability === 'out' || !product.isAvailable;
+function ProductCard({ product, onAdd, busy, closed = false }) {
+  // Closed is a store-level state, sold out is a product one — both disable
+  // the button, and the backend rejects either way if a client tries anyway.
+  const soldOut = product.availability === 'out' || !product.isAvailable || closed;
   const hasVariants = (product.variants || []).length > 0;
   // With variants the card shows the cheapest option as a "from" price.
   const displayPrice = hasVariants
@@ -43,8 +46,8 @@ function ProductCard({ product, onAdd, busy }) {
       }`}
     >
       <div className="w-20 h-20 shrink-0 rounded-xl bg-brand-surface overflow-hidden flex items-center justify-center">
-        {product.imageUrl ? (
-          <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" />
+        {liveProductImage(product.imageUrl) ? (
+          <img src={liveProductImage(product.imageUrl)} alt={product.name} className="w-full h-full object-cover" />
         ) : (
           <ShoppingBag className="w-6 h-6 text-brand-grey/40" />
         )}
@@ -260,6 +263,15 @@ export default function StorePage() {
     <PortalShell title={store.name} subtitle={store.cuisine_type} onBack={() => navigate('/shop')} wide>
       {store.address && <p className="text-sm text-brand-grey mb-4">{store.address}</p>}
 
+      {store.previewOnly ? (
+        <Card className="p-4 mb-4 border-amber-300 bg-amber-50">
+          <p className="font-bold text-brand-dark text-sm">Catalog preview</p>
+          <p className="text-xs text-brand-grey mt-0.5">Browse this shop's products. Ordering is unavailable until prices and the pickup location are confirmed.</p>
+        </Card>
+      ) : (
+        <><ClosedBanner merchant={store} noun="store" /><OpeningHoursCard merchant={store} /></>
+      )}
+
       <div className="flex gap-2 overflow-x-auto pb-3 mb-4 -mx-1 px-1 sticky top-0 bg-brand-muted/80 backdrop-blur z-10">
         <button
           onClick={() => setActiveCat('all')}
@@ -286,7 +298,7 @@ export default function StorePage() {
         ))}
       </div>
 
-      {visible.length === 0 ? (
+      {visible.length === 0 && !(activeCat === 'all' && data.productPreviews?.length > 0) ? (
         <Card className="p-8 text-center">
           <p className="font-bold text-brand-black">Nothing here yet</p>
           <p className="text-sm text-brand-grey mt-1">This store has no products in that category.</p>
@@ -294,9 +306,32 @@ export default function StorePage() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 pb-24">
           {visible.map((p) => (
-            <ProductCard key={p.id} product={p} onAdd={handleAdd} busy={busyId === p.id} />
+            <ProductCard
+              key={p.id}
+              product={p}
+              onAdd={handleAdd}
+              busy={busyId === p.id}
+              closed={store.isOpen === false}
+            />
           ))}
         </div>
+      )}
+
+      {activeCat === 'all' && data.productPreviews?.length > 0 && (
+        <section className="mt-8 pb-24" aria-label="Products awaiting prices">
+          <h2 className="text-lg font-bold text-brand-black mb-2">Products awaiting prices</h2>
+          <p className="text-sm text-brand-grey mb-4">These products are shown for preview. Ordering opens after their prices are confirmed.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {data.productPreviews.map((item) => (
+              <div key={item.id} className="flex gap-3 rounded-xl border border-brand-border bg-white p-3">
+                {item.imageUrl && <img src={item.imageUrl} alt={item.name} className="h-24 w-24 shrink-0 rounded-lg object-contain" />}
+                <div><p className="font-bold text-brand-black">{item.name}</p>
+                  <p className="text-xs text-brand-grey">{item.category}</p>
+                  <p className="text-sm font-semibold text-amber-800 mt-2">Price pending · Unavailable to order</p></div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {itemCount > 0 && (

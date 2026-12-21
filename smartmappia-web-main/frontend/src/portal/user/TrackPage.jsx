@@ -5,15 +5,17 @@
 //   - WhatsApp the driver
 //   - cancel booking
 //   - status timeline
-// Updates via Supabase Realtime Broadcast, with an 8s polling safety net.
+// Updates via the API event stream, with an 8s polling safety net.
 // ---------------------------------------------------------------------
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { MessageCircle, X, MapPin, Flag, Navigation, Clock, RefreshCw, Car, Heart, Download, Banknote } from 'lucide-react';
 import { api } from '../lib/api';
+import useReturnedCharge from '../lib/useReturnedCharge';
+import { formatAddressDetail } from '../lib/address';
 import { downloadRideInvoice } from '../lib/invoice';
 import { useBroadcast } from '../lib/useBroadcast';
-import { realtimeEnabled } from '../lib/supabaseClient';
+import { realtimeEnabled } from '../lib/gatewayClient';
 import { statusMeta, whatsappLink, CANCELLABLE } from '../lib/constants';
 import { fetchRoute } from '../lib/osrm';
 import { movementFrom, bearingDeg, resolveCoordsFromAddress } from '../lib/geo';
@@ -60,6 +62,10 @@ export default function TrackPage() {
       setLoading(false);
     }
   }, [code]);
+
+  // Back from Tap's hosted page: confirm the charge directly rather than
+  // waiting on a webhook that may never arrive. No-op on every other visit.
+  useReturnedCharge(refetch);
 
   useEffect(() => { refetch(); }, [refetch]);
 
@@ -235,7 +241,6 @@ export default function TrackPage() {
         </button>
       }
     >
-      {/* Status banner */}
       <div className="flex items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-3">
           {waiting && <Spinner />}
@@ -250,7 +255,6 @@ export default function TrackPage() {
       </div>
 
       <div className="grid lg:grid-cols-5 gap-4">
-        {/* Map */}
         <Card className="lg:col-span-3 p-2 relative overflow-hidden">
           <RideMap
             markers={markers}
@@ -292,9 +296,7 @@ export default function TrackPage() {
           )}
         </Card>
 
-        {/* Side panel */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Driver card */}
           {data.driver ? (
             <Card className="p-4">
               <div className="flex items-center gap-3">
@@ -352,7 +354,11 @@ export default function TrackPage() {
                       booking_code: data.bookingCode || code,
                       trip_type: data.tripType,
                       pickup_address: data.pickupAddress,
+                      pickup_street: data.pickupStreet,
+                      pickup_building: data.pickupBuilding,
                       dropoff_address: data.dropoffAddress,
+                      dropoff_street: data.dropoffStreet,
+                      dropoff_building: data.dropoffBuilding,
                       pickup_datetime: data.pickupDatetime,
                       created_at: data.createdAt,
                       fare_amount: data.fareAmount,
@@ -378,20 +384,31 @@ export default function TrackPage() {
             <RateDriver kind="ride" code={code} driverName={data.driver.name} />
           )}
 
-          {/* Trip details */}
           <Card className="p-4 space-y-3">
             <div className="flex gap-3">
               <MapPin className="w-5 h-5 text-brand-orange shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <div className="text-[10px] font-bold text-brand-grey uppercase">Pickup</div>
-                <div className="text-sm font-medium text-brand-dark">{data.pickupAddress}</div>
+                <div className="text-sm font-medium text-brand-dark">
+                  {formatAddressDetail({
+                    street: data.pickupStreet,
+                    building: data.pickupBuilding,
+                    address: data.pickupAddress,
+                  })}
+                </div>
               </div>
             </div>
             <div className="flex gap-3">
               <Flag className="w-5 h-5 text-brand-black shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <div className="text-[10px] font-bold text-brand-grey uppercase">Drop-off</div>
-                <div className="text-sm font-medium text-brand-dark">{data.dropoffAddress}</div>
+                <div className="text-sm font-medium text-brand-dark">
+                  {formatAddressDetail({
+                    street: data.dropoffStreet,
+                    building: data.dropoffBuilding,
+                    address: data.dropoffAddress,
+                  })}
+                </div>
               </div>
             </div>
             <div className="flex justify-between pt-2 border-t border-brand-border text-sm">
@@ -420,7 +437,6 @@ export default function TrackPage() {
         </div>
       </div>
 
-      {/* Timeline */}
       <Card className="p-5 mt-4">
         <div className="flex items-center gap-2 font-black text-brand-black mb-4">
           <Navigation className="w-4 h-4 text-brand-orange" /> Trip timeline
