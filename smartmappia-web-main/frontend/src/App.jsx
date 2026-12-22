@@ -19,16 +19,25 @@ function App() {
 
       <main>
         <Hero />
+        {/* Storefront-only sections — the mobile storefront already covers
+            these, so they stay desktop-only. */}
         <div className="hidden 2xl:block">
           <PopularNearYou />
           <Services />
           <PromoBanners />
           <VideoShowcase />
-          <HowItWorks />
-          <SponsoredReel />
-          <AboutUs />
-          <FAQ />
         </div>
+
+        {/* These three are the destinations of the shared navbar's anchored
+            links ("How It Works", "About", "FAQ"). They must exist at every
+            breakpoint or those links have nothing to scroll to on phones and
+            tablets, where the mobile storefront replaces the desktop page. */}
+        <HowItWorks />
+        <div className="hidden 2xl:block">
+          <SponsoredReel />
+        </div>
+        <AboutUs />
+        <FAQ />
         <Footer />
       </main>
 

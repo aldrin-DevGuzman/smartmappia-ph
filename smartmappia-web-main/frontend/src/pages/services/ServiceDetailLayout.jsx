@@ -2,12 +2,9 @@ import { Link } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import Navbar from "../../components/Navbar";
 import Footer from "../../sections/Footer";
-import useScrollToHash from "../../hooks/useScrollToHash";
 import { Button } from "../../components/ui/button";
 
 const ServiceDetailLayout = ({ children }) => {
-  useScrollToHash();
-
   return (
     <div className="min-h-screen bg-brand-light text-brand-dark pt-20">
       <Navbar />

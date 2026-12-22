@@ -19,7 +19,6 @@ import { useAuth } from "../portal/lib/AuthProvider";
 import { roleHome } from "../portal/lib/constants";
 import { isNativeApp, isAndroidPreview, setAndroidPreview } from "../portal/lib/platformView";
 import { UserMenu } from "../portal/components/ui";
-import useScrollToHash from "../hooks/useScrollToHash";
 
 // Absolute paths (not bare "#anchor") since Navbar renders on more than one
 // route (/, /services) — a bare hash would try to jump within whatever page
@@ -34,6 +33,17 @@ const menuLinks = [
   { name: "FAQ",          to: "/#faq",          Icon: HelpCircle },
   { name: "Support",      to: "/support",       Icon: Headphones },
 ];
+
+// "Home" is only current while the landing page is at the top — once one of
+// the anchored sections is open that section owns the highlight. Anchor links
+// must compare the hash too, otherwise nothing but Home can ever look active.
+function isMenuLinkActive(link, location) {
+  const [path, hash] = link.to.split("#");
+  if (path !== location.pathname) return false;
+  if (hash) return location.hash === `#${hash}`;
+  if (link.to === "/") return location.hash === "";
+  return true;
+}
 
 function AuthActions({ mobile = false, onNavigate }) {
   const { session, user, profile, role, profileLoading, signOut } = useAuth();
@@ -191,11 +201,6 @@ const Navbar = () => {
   const [hoveredLink, setHoveredLink] = useState(null);
   const location = useLocation();
 
-  // Navbar is the one component every marketing page shares, so this is
-  // where cross-page anchor links (e.g. "About" from /services) get their
-  // scroll-into-view behavior.
-  useScrollToHash();
-
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 10);
     window.addEventListener("scroll", onScroll);
@@ -210,6 +215,7 @@ const Navbar = () => {
   return (
     <>
       <motion.nav
+        data-site-nav
         animate={{
           backgroundColor: scrolled
             ? "rgba(255,255,255,0.97)"
@@ -244,11 +250,14 @@ const Navbar = () => {
         <div className="hidden 2xl:flex items-center gap-1 ml-auto mr-0">
           <ul className="flex items-center gap-0.5 text-sm font-semibold">
             {menuLinks.map((link, index) => {
-              const active = link.to === location.pathname;
+              const active = isMenuLinkActive(link, location);
               return (
               <li key={index}>
                 <Link
                   to={link.to}
+                  aria-current={
+                    active ? (link.to.includes("#") ? "location" : "page") : undefined
+                  }
                   onMouseEnter={() => setHoveredLink(index)}
                   onMouseLeave={() => setHoveredLink(null)}
                   className={`relative flex items-center whitespace-nowrap px-2.5 py-2 rounded-full
@@ -336,6 +345,7 @@ const Navbar = () => {
             />
 
             <motion.div
+              data-mobile-menu
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -352,11 +362,14 @@ const Navbar = () => {
               <div className="pt-28 px-6">
                 <ul className="flex flex-col gap-0.5">
                   {menuLinks.map((link, index) => {
-                    const active = link.to === location.pathname;
+                    const active = isMenuLinkActive(link, location);
                     return (
                     <li key={index}>
                       <Link
                         to={link.to}
+                        aria-current={
+                          active ? (link.to.includes("#") ? "location" : "page") : undefined
+                        }
                         onClick={() => setIsOpen(false)}
                         className={`flex items-center gap-3 px-4 py-3 rounded-2xl
                                    hover:text-brand-orange
