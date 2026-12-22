@@ -19,16 +19,22 @@ Live full stack: `https://www.smartmappia.com/` on Hostinger shared hosting
 (`u805024096@178.16.135.22:65002`, same-origin API deployed 2026-12-04). The API is
 `https://www.smartmappia.com/api`; `api.smartmappia.com` is unused. CloudLinux Passenger runs
 `~/smartmappia-api/server.js`, which serves both `/api` and the built SPA through
-`FRONTEND_DIST_DIR=~/domains/smartmappia.com/public_html`. The hosting Node-selector CLI is broken
+`FRONTEND_DIST_DIR=~/smartmappia-web/current` (a symlink to `releases/<timestamp>-<sha>`). The
+built SPA deliberately lives outside `public_html`, because Hostinger's generic Git auto-deploy
+re-clones the raw repo into `public_html` on every push to `main`. The Passenger `.htaccess` is
+tracked at the repo root so every such clone restores routing. The hosting Node-selector CLI is broken
 (missing `/etc/cl.cpapi/domains.py`), so the working Passenger directives are maintained directly in
-the site's `.htaccess`. The Docker stack is PostgreSQL-backed.
+the repo-root `.htaccess`. Deploy real changes with `scripts/deploy-hostinger.sh` (it builds, uploads
+a new SPA release, syncs backend source from `main`, restarts Passenger and smoke-tests);
+`scripts/smoke-test-hostinger.sh` runs the live checks alone. The Docker stack is PostgreSQL-backed.
 **SQLite is supported** (set `SQLITE_PATH`): `lib/database/sqlite.js` + `translate.js` run the
 existing PG-style repository SQL on SQLite, schema in `migrations/sqlite/`, PL/pgSQL functions ported
 to `lib/database/functions.js`, in-process SSE (`lib/localRealtime.js`) and disk object storage
 (`lib/localStorage.js`) replace Redis/MinIO. Driver: `SQLITE_DRIVER=node` uses `node:sqlite`
 (Node ≥ 22.13) — required on the shared host, where the `better-sqlite3` native binary segfaults.
-Shared host layout: backend in `~/smartmappia-api` (+ `data/`), frontend `dist` in the site's
-`public_html`, Node 22 in `~/node22`; run scripts with `set -a; . ./.env; set +a`. Seed role accounts
+Shared host layout: backend in `~/smartmappia-api` (+ `data/`), built SPA releases in
+`~/smartmappia-web/releases` with the live `current` symlink, Node 22 in `~/node22`; run scripts
+with `set -a; . ./.env; set +a`. Seed role accounts
 with `node scripts/seed-role-users.js`. Restart Passenger with
 `mkdir -p ~/smartmappia-api/tmp && touch ~/smartmappia-api/tmp/restart.txt`; do not start an ad-hoc
 port-bound server.
@@ -83,7 +89,9 @@ SmartMappiaa/                        ← git repo root (work here)
 ├── DEPLOYMENT-PLAN.md               ✅ current: cutover plan, topology, env plan, incident log
 ├── .smartmappia-server-credentials.env   SSH creds for shared hosting (git-excluded; never commit)
 ├── SmartMappiaa-backup-*.bundle     71 MB git bundle backup (gitignored)
-├── .tmp-server-src/                 ad-hoc copies of FoodAdmin.jsx / ShopAdmin.jsx (Oct 28)
+├── .htaccess                        tracked Hostinger Passenger config (restored by Git auto-deploy)
+├── scripts/deploy-hostinger.sh      build → upload → sync → restart → smoke-test
+├── scripts/smoke-test-hostinger.sh  live acceptance checks
 └── smartmappia-web-main/            ← the actual application
     ├── docker-compose.yml           full dev stack; publishes api 127.0.0.1:4001:4000
     ├── docker-compose.prod.yml      prod overlay (same port mapping; no frontend container)

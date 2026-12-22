@@ -1,0 +1,41 @@
+# DO NOT REMOVE OR MODIFY. CLOUDLINUX PASSENGER CONFIGURATION BEGIN
+PassengerAppRoot "/home/u805024096/smartmappia-api"
+PassengerBaseURI "/"
+PassengerNodejs "/home/u805024096/node22/bin/node"
+PassengerAppType node
+PassengerStartupFile server.js
+PassengerAppLogFile "/home/u805024096/smartmappia-api/stderr.log"
+# DO NOT REMOVE OR MODIFY. CLOUDLINUX PASSENGER CONFIGURATION END
+
+# This file is tracked in the repo on purpose. Hostinger's generic Git
+# auto-deploy copies the raw repository into public_html on every push to main.
+# Keeping this .htaccess committed makes such a deploy restore Passenger
+# routing instead of leaving an index-less directory (403 Forbidden).
+#
+# The built SPA is NOT stored in public_html: it lives in
+# /home/u805024096/smartmappia-web/current (FRONTEND_DIST_DIR in
+# ~/smartmappia-api/.env) so Hostinger's clone cannot wipe it.
+
+Options -Indexes
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Never expose dotfiles (e.g. .git, .env) if a request ever bypasses Passenger.
+  RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+  # Hostinger's Git clone puts the raw repository in public_html. Deny every
+  # real file/directory there (README, source files, nested frontend source,
+  # ...) so only Passenger / the built SPA outside public_html can serve it.
+  # "/" and .well-known are exempt; non-existent paths go on to Passenger.
+  RewriteCond %{REQUEST_URI} !^/$
+  RewriteCond %{REQUEST_URI} !^/\.well-known/
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [F,L]
+
+  # Canonical host: https://www.smartmappia.com
+  RewriteCond %{HTTP_HOST} !^www\.smartmappia\.com$ [NC]
+  RewriteRule ^ https://www.smartmappia.com%{REQUEST_URI} [R=301,L,NE]
+</IfModule>

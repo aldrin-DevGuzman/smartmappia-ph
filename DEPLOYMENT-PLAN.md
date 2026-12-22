@@ -1,6 +1,6 @@
 # SmartMappia Shared-Hosting Deployment — `www.smartmappia.com`
 
-Updated: **2026-12-04**. This is the canonical shared-hosting guide. The previous Docker cutover
+Updated: **2026-12-22**. This is the canonical shared-hosting guide. The previous Docker cutover
 and `alabiq.yaramay.online` notes are retained below as historical appendices; do not use those
 commands on this target.
 
@@ -8,7 +8,8 @@ commands on this target.
 - **Website:** `https://www.smartmappia.com/`
 - **API:** `https://www.smartmappia.com/api` (same origin; no API subdomain)
 - **Backend:** `/home/u805024096/smartmappia-api`
-- **Web root:** `/home/u805024096/domains/smartmappia.com/public_html`
+- **Web root (raw repo via Hostinger Git auto-deploy):** `/home/u805024096/domains/smartmappia.com/public_html`
+- **Built SPA (live):** `/home/u805024096/smartmappia-web/current` → `releases/<timestamp>-<sha>`
 - **Database:** `/home/u805024096/smartmappia-api/data/smartmappia.db`, outside the web root
 
 > **Status: full stack deployed and verified 2026-12-04.** API health and SQLite are operational,
@@ -21,7 +22,7 @@ smartmappia.com ──301──> https://www.smartmappia.com/
 www.smartmappia.com ────> Apache/CloudLinux Passenger
                               └─ ONE Node.js process (~/smartmappia-api/server.js)
                                    ├─ /api/* → Express routes + in-process SSE
-                                   ├─ other routes → frontend/dist + BrowserRouter fallback
+                                   ├─ other routes → ~/smartmappia-web/current + BrowserRouter fallback
                                    ├─ SQLite at ~/smartmappia-api/data/smartmappia.db
                                    └─ local object storage outside the web root
 ```
@@ -31,9 +32,20 @@ The hosting `cloudlinux-selector` CLI is installed, but its integration is broke
 `.htaccess`. Preserve its `PassengerAppRoot`, `PassengerNodejs`, `PassengerAppType`,
 `PassengerStartupFile`, and canonical HTTPS/www directives during deployments.
 
-The backend uses `FRONTEND_DIST_DIR=/home/u805024096/domains/smartmappia.com/public_html` to serve
-the built SPA. Unknown `/api/*` routes remain JSON 404 responses. Do not restore the old static-only
-SPA rewrite to `index.html`; Passenger must receive non-file routes.
+The backend uses `FRONTEND_DIST_DIR=/home/u805024096/smartmappia-web/current` to serve the built
+SPA. Unknown `/api/*` routes remain JSON 404 responses. Do not restore the old static-only SPA
+rewrite to `index.html`; Passenger must receive non-file routes.
+
+**Hostinger Git auto-deploy:** hPanel's generic Git deployment is still connected to `origin/main`.
+Every push re-clones the raw repository into `public_html` and wipes anything untracked there
+(deploy logs: `~/domains/smartmappia.com/.builds/logs/git/`). That was the cause of the 403
+outages on 2026-12-21 and 2026-12-22. Two safeguards now make such a clone harmless:
+
+- the Passenger `.htaccess` is committed at the repo root (`.htaccess`), so every clone restores it;
+- the built SPA lives outside `public_html` at `~/smartmappia-web/current`, so the clone cannot wipe it.
+
+Hostinger's generic Git deploy only copies files — it does **not** run the Vite build or update
+`~/smartmappia-api`. Deploy real changes with `scripts/deploy-hostinger.sh`.
 
 ## 2. Runtime rules
 
@@ -69,15 +81,35 @@ also works for Capacitor. A web-only Docker build may explicitly use `VITE_API_B
 
 ## 4. Deploy an update
 
-1. Run all tests and the frontend build. Back up the current web root, changed backend files,
-   backend `.env`, and SQLite database before changing files.
-2. Upload backend source without replacing `.env`, `data/`, `node_modules/`, or logs. Upload
-   frontend `dist` contents to the confirmed dedicated web root; do not upload backend files.
-3. Keep `PUBLIC_WEB_URL` and `PUBLIC_API_BASE` set to `https://www.smartmappia.com`, and keep
-   `FRONTEND_DIST_DIR` pointed at the web root.
-4. Restart Passenger using `tmp/restart.txt`, then run every check in §6.
-5. Do not use `rsync --delete` unless the destination and backup have both been verified. Preserve
-   `.htaccess`; the built static-only copy must not overwrite the live Passenger configuration.
+From a clean `main` checkout with SSH access:
+
+```bash
+git pull --ff-only
+scripts/deploy-hostinger.sh
+```
+
+The script:
+
+1. runs the backend and frontend tests;
+2. builds `frontend/dist` with `VITE_API_BASE=https://www.smartmappia.com` and blank Supabase vars;
+3. uploads the build to `~/smartmappia-web/releases/<UTC-time>-<sha>` (never into `public_html`);
+4. backs up `.env` + SQLite data, rsyncs backend source from `main` (excluding `.env`, `data/`,
+   `node_modules/`, `tmp/`, logs), reinstalls production deps only if `package-lock.json` changed,
+   and restores the tracked `.htaccess`;
+5. atomically switches `~/smartmappia-web/current`, touches `tmp/restart.txt` and runs
+   `scripts/smoke-test-hostinger.sh` against the live site.
+
+Useful flags: `--skip-tests`, `--skip-build`, `--skip-backend`, `--rollback`.
+
+`~/smartmappia-web/previous` is the prior release used by `--rollback`. Host settings are read
+from the git-excluded `.smartmappia-server-credentials.env` (`HOSTINGER_API_ROOT`,
+`HOSTINGER_FRONTEND_ROOT`, ...). Keep `FRONTEND_DIST_DIR` in `~/smartmappia-api/.env` set to
+`/home/u805024096/smartmappia-web/current`, and keep `PUBLIC_WEB_URL` / `PUBLIC_API_BASE` set to
+`https://www.smartmappia.com`.
+
+To disable Hostinger's Git auto-deploy (recommended; prevents pushes from replacing `public_html`
+with a raw repo clone at all): hPanel → Websites → `smartmappia.com` → Advanced → Git →
+Auto-deployment → Turn off.
 
 ## 5. Backup and rollback
 
@@ -91,12 +123,23 @@ set -a; . ./.env; set +a
 ~/node22/bin/node -e 'const db=require("./lib/database/pool"); console.log(db.sqlite.raw().prepare("pragma integrity_check").get().integrity_check); db.close();'
 ```
 
-For frontend rollback, restore the prior web-root backup and reinstate the current Passenger
-`.htaccess`. For backend rollback, restore compatible source and restart Passenger. Roll back the
+For frontend rollback, run `scripts/deploy-hostinger.sh --rollback` (swaps `current` back to
+`previous`, restarts Passenger and smoke-tests). For backend rollback, restore compatible source
+from `~/smartmappia-backups/deploy-*` and restart Passenger. Roll back the
 database only with its matching code and while the app is stopped. Keep off-host backups and test
 restoration periodically.
 
 ## 6. Acceptance checks
+
+The quickest check is the script's own smoke test:
+
+```bash
+scripts/smoke-test-hostinger.sh
+```
+
+It covers the homepage + SPA bundle, deep-link fallback, `/api/health` (ok + DB connected),
+restaurant discovery, location search, JSON 404s, login validation, `.git`/repo-file exposure,
+the apex redirect and the Android APK. The original curl checks are:
 
 ```bash
 curl -fsS https://www.smartmappia.com/api/health
@@ -115,6 +158,19 @@ restart. Mobile builds must call `https://www.smartmappia.com`, not the retired 
 Run SQLite `integrity_check` after database changes.
 
 ## 7. Deployment log
+
+### 2026-12-22 — deployment hardened after second 403 ✅
+
+- A push to `main` (`7d232a1`, "Merge russell-fullstack into main") triggered Hostinger's generic
+  Git auto-deploy at 09:12 +0800. It re-cloned the raw repository into `public_html`, deleting the
+  built SPA and Passenger `.htaccess`, which caused the second 403. Restored at 13:15 +0800.
+- Merged the SQLite shared-hosting runtime into `main` and ported the remaining live-only fixes
+  (SQLite-safe catalog-review query, `migrations/sqlite/0002_catalog_import.sql`, `mysql2`).
+- Moved the built SPA out of `public_html` to `~/smartmappia-web/releases/<timestamp>-<sha>` (live
+  via the `current` symlink; `FRONTEND_DIST_DIR` in `~/smartmappia-api/.env` now points there).
+- Added the tracked repo-root `.htaccess` (Passenger config, canonical redirect, deny raw repo
+  files), `scripts/deploy-hostinger.sh` and `scripts/smoke-test-hostinger.sh`.
+- Verified: 223 backend tests, 18 frontend tests, production build, and 19/19 live smoke checks.
 
 ### 2026-12-04 — same-origin full stack live ✅
 
