@@ -18,7 +18,7 @@ router.get('/catalog-review', requireMerchant, async (req, res) => {
        WHERE merchant_id=$1 AND status='draft' ORDER BY category,name`, [owned.id]);
     const table = owned.vertical === 'shop' ? 'products' : 'menu_items';
     const totals = await database.query(
-      `SELECT count(*)::int total,count(*) FILTER(WHERE is_available)::int available FROM ${table} WHERE merchant_id=$1`, [owned.id]);
+      `SELECT count(*) AS total, COALESCE(SUM(CASE WHEN is_available THEN 1 ELSE 0 END), 0) AS available FROM ${table} WHERE merchant_id=$1`, [owned.id]);
     return res.json({ merchant: owned.name, ...totals.rows[0], draftCount: rows.length, drafts: rows });
   } catch (error) {
     console.error('catalog review:', error.message);
