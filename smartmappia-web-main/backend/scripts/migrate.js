@@ -4,12 +4,20 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const { migrationChecksums } = require('./lib/migrationChecksum');
-const { getPool, close } = require('../lib/database/pool');
+const database = require('../lib/database/pool');
+const { getPool, close } = database;
 
 const MIGRATIONS_DIR = path.join(__dirname, '../migrations/postgres');
 const LOCK_ID = '724318001';
 
 async function runMigrations() {
+  if (database.driver === 'sqlite') {
+    const { migrateSqlite } = require('../lib/database/sqliteMigrate');
+    const { files, applied } = migrateSqlite(database.sqlite);
+    console.log(`SQLite migrations current (${files} files, ${applied.length} applied now)`);
+    await close();
+    return;
+  }
   const pool = getPool();
   const client = await pool.connect();
   let locked = false;
