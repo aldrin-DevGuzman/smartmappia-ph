@@ -21,7 +21,7 @@
 /* ---------- Layout ---------- */
 
 .auth-mobile-layout {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   background: radial-gradient(
@@ -30,6 +30,7 @@
     var(--auth-bg) 60%
   );
   font-family: var(--auth-font);
+  padding-top: env(safe-area-inset-top, 0px);
 }
 .auth-mobile-layout,
 .auth-mobile-content {
@@ -361,18 +362,28 @@
   padding: 0;
 }
 
-/* Standalone forgot-password link (Sign Up screen) */
-.auth-standalone-link {
-  display: inline-block;
-  margin-top: 4px;
-  font-size: 12px;
+/* Standalone forgot-password link (Sign Up / Login screen) */
+.auth-standalone-link,
+.auth-link-center {
+  display: block;
+  margin: 0 auto 18px;
+  font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   color: var(--auth-link);
   background: none;
   border: none;
   cursor: pointer;
+  padding: 4px 0;
+  text-align: center;
+}
+.auth-standalone-link {
+  display: inline-block;
+  margin: 4px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
   padding: 0;
+  text-align: left;
 }
 
 /* ---------- Notice box (New Password screen) ---------- */
@@ -442,7 +453,7 @@
 .auth-footer {
   margin-top: auto;
   border-top: 1px solid var(--auth-border);
-  padding: 20px 20px 28px;
+  padding: 20px 20px max(28px, env(safe-area-inset-bottom, 28px));
   text-align: center;
 }
 

@@ -42,7 +42,7 @@ android {
              // RootRedirect). Vite copies all of public/ into dist and cap sync copies
              // dist into assets, so without this the APK carries 22 MB it cannot show.
              // Keep it out here rather than in cap sync, so the web deploy is unaffected.
-            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!media'
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!media:!downloads'
         }
     }
     buildTypes {

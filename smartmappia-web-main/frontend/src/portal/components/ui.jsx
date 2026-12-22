@@ -8,6 +8,8 @@ import { TONE_CLASSES } from '../lib/constants';
 import { useAuth } from '../lib/AuthProvider';
 import NotificationBell from './NotificationBell';
 import SoundToggle from './SoundToggle';
+import MobileBottomNav from './MobileBottomNav';
+import { isAndroidPreview } from '../lib/platformView';
 
 function initialsOf(name, email) {
   const source = (name || email || '?').trim();
@@ -90,10 +92,14 @@ export function UserMenu() {
 
 export function PortalShell({ title, subtitle, right, onBack, children, wide = false, compact = false }) {
   const { user } = useAuth();
+  const androidPreview = isAndroidPreview();
   return (
-    <div className="min-h-screen bg-brand-muted">
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-brand-border">
-        <div className={`${wide ? 'max-w-[1600px]' : 'max-w-5xl'} mx-auto px-4 md:px-6 h-14 sm:h-16 flex items-center justify-between gap-3`}>
+    <div className="min-h-dvh bg-brand-muted overflow-x-clip">
+      <header
+        className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-brand-border"
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+      >
+        <div className={`${wide ? 'max-w-[1600px]' : 'max-w-5xl'} mx-auto px-3 sm:px-4 md:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3`}>
           <div className="flex items-center gap-1 shrink-0">
             {onBack && (
               <button
@@ -105,15 +111,15 @@ export function PortalShell({ title, subtitle, right, onBack, children, wide = f
               </button>
             )}
             <Link to="/" className="flex items-center gap-2">
-              <img src="/mappia-new-logo.png" alt="Smart Mappia" className="w-9 h-9 object-contain" />
+              <img src="/mappia-new-logo.png" alt="Smart Mappia" className="w-8 h-8 sm:w-9 sm:h-9 object-contain" />
               <span className="font-black tracking-tight text-brand-black hidden sm:block">
                 Smart <span className="text-brand-orange">Mappia</span>
               </span>
             </Link>
           </div>
           <div className="text-center leading-tight min-w-0">
-            <div className="font-black text-brand-black truncate">{title}</div>
-            {subtitle && <div className="text-xs text-brand-grey truncate">{subtitle}</div>}
+            <div className="font-black text-brand-black text-sm sm:text-base truncate">{title}</div>
+            {subtitle && <div className="text-[11px] sm:text-xs text-brand-grey truncate">{subtitle}</div>}
           </div>
           <div className="shrink-0 flex items-center gap-1">
             {right}
@@ -127,7 +133,14 @@ export function PortalShell({ title, subtitle, right, onBack, children, wide = f
           </div>
         </div>
       </header>
-      <main className={`${wide ? 'max-w-[1600px]' : 'max-w-5xl'} mx-auto px-3 sm:px-4 md:px-6 ${compact ? 'py-3 md:py-6' : 'py-4 md:py-6'}`}>{children}</main>
+      <main
+        className={`${wide ? 'max-w-[1600px]' : 'max-w-5xl'} mx-auto px-3 sm:px-4 md:px-6 ${
+          compact ? 'pt-3 md:py-6' : 'pt-4 md:py-6'
+        } ${androidPreview ? 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]' : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-6'}`}
+      >
+        {children}
+      </main>
+      <MobileBottomNav />
     </div>
   );
 }

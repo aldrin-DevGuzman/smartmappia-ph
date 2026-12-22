@@ -5,7 +5,124 @@ const {
   locationReverseLimiter,
   locationNearbyLimiter,
 } = require('../middleware/rateLimiters');
-const { placeFromMapboxReverse } = require('../lib/geo');
+const { placeFromMapboxReverse, haversineKm } = require('../lib/geo');
+
+const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
+const NOMINATIM_HEADERS = {
+  'User-Agent': 'SmartMappia/1.0 (https://smartmappia.com)',
+  'Accept-Language': 'en',
+};
+
+// Curated Riyadh landmarks so search/nearby always respond cleanly even when
+// MAPBOX_ACCESS_TOKEN is unset or Nominatim is slow.
+const RIYADH_PLACES = [
+  { id: 'riyadh:kkia-t1', name: 'King Khalid International Airport — Terminal 1', address: 'Airport Rd, King Khalid International Airport, Riyadh', street: 'Airport Rd', buildingNumber: 'Terminal 1', lat: 24.9576, lng: 46.7012, type: 'airport' },
+  { id: 'riyadh:kkia-t5', name: 'King Khalid International Airport — Terminal 5', address: 'Airport Rd, Terminal 5, Riyadh', street: 'Airport Rd', buildingNumber: 'Terminal 5', lat: 24.9531, lng: 46.7035, type: 'airport' },
+  { id: 'riyadh:olaya', name: 'Al Olaya District', address: 'King Fahd Rd, Al Olaya, Riyadh, Saudi Arabia', street: 'King Fahd Rd', buildingNumber: '', lat: 24.6913, lng: 46.6852, type: 'neighborhood' },
+  { id: 'riyadh:kingdom-centre', name: 'Kingdom Centre Tower', address: 'King Fahd Rd, Al Olaya, Riyadh 12214, Saudi Arabia', street: 'King Fahd Rd', buildingNumber: '2239', lat: 24.7115, lng: 46.6744, type: 'mall' },
+  { id: 'riyadh:malqa', name: 'Al Malqa District', address: 'Anas Ibn Malik Rd, Al Malqa, Riyadh, Saudi Arabia', street: 'Anas Ibn Malik Rd', buildingNumber: '', lat: 24.8175, lng: 46.6168, type: 'neighborhood' },
+  { id: 'riyadh:hittin', name: 'Hittin / Boulevard Riyadh City', address: 'Prince Turki Bin Abdulaziz Al Awal Rd, Hittin, Riyadh', street: 'Prince Turki Al Awal Rd', buildingNumber: '', lat: 24.7676, lng: 46.6054, type: 'landmark' },
+  { id: 'riyadh:rawdah', name: 'Al Rawdah District', address: 'Khurais Rd, Al Rawdah, Riyadh, Saudi Arabia', street: 'Khurais Rd', buildingNumber: '', lat: 24.753, lng: 46.7713, type: 'neighborhood' },
+  { id: 'riyadh:narjis', name: 'Al Narjis District', address: 'Othman Bin Affan Rd, Al Narjis, Riyadh, Saudi Arabia', street: 'Othman Bin Affan Rd', buildingNumber: '', lat: 24.86, lng: 46.676, type: 'neighborhood' },
+  { id: 'riyadh:riyadh-park', name: 'Riyadh Park Mall', address: 'Northern Ring Branch Rd, Al Aqiq, Riyadh', street: 'Northern Ring Branch Rd', buildingNumber: '2886', lat: 24.7556, lng: 46.6305, type: 'mall' },
+  { id: 'riyadh:kafd', name: 'King Abdullah Financial District (KAFD)', address: 'Al Thumamah Rd, Al Aqiq, Riyadh', street: 'Al Thumamah Rd', buildingNumber: '', lat: 24.7652, lng: 46.6416, type: 'business' },
+  { id: 'riyadh:bathaa', name: 'Al Batha Commercial Center', address: 'King Faisal Rd, Al Batha, Riyadh', street: 'King Faisal Rd', buildingNumber: '', lat: 24.6333, lng: 46.7167, type: 'commercial' },
+];
+
+const osmPlaceCache = new Map();
+
+async function nominatimSearch(q) {
+  try {
+    const qs = new URLSearchParams({
+      q: /riyadh|saudi|ksa/i.test(q) ? q : `${q}, Riyadh, Saudi Arabia`,
+      format: 'jsonv2',
+      addressdetails: '1',
+      limit: '6',
+    });
+    const res = await fetch(`${NOMINATIM_BASE}/search?${qs}`, {
+      headers: NOMINATIM_HEADERS,
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return [];
+    return rows.map((row) => {
+      const addr = row.address || {};
+      const street = addr.road || addr.pedestrian || addr.suburb || '';
+      const buildingNumber = addr.house_number || '';
+      const id = `osm:${row.place_id}`;
+      const place = {
+        id,
+        name: row.name || street || (row.display_name || '').split(',')[0] || 'Location',
+        address: row.display_name || '',
+        street,
+        buildingNumber,
+        lat: num(row.lat),
+        lng: num(row.lon),
+        type: row.type || 'place',
+      };
+      if (place.lat != null && place.lng != null) osmPlaceCache.set(id, place);
+      return place;
+    }).filter((p) => p.lat != null && p.lng != null);
+  } catch {
+    return [];
+  }
+}
+
+function localRiyadhSearch(q) {
+  const needle = q.toLowerCase();
+  const matches = RIYADH_PLACES.filter((p) =>
+    `${p.name} ${p.address} ${p.type}`.toLowerCase().includes(needle)
+  );
+  return (matches.length ? matches : RIYADH_PLACES.slice(0, 5)).map((p) => ({ ...p }));
+}
+
+async function nominatimReverse(lat, lng) {
+  try {
+    const qs = new URLSearchParams({
+      lat: String(lat),
+      lon: String(lng),
+      format: 'jsonv2',
+      addressdetails: '1',
+    });
+    const res = await fetch(`${NOMINATIM_BASE}/reverse?${qs}`, {
+      headers: NOMINATIM_HEADERS,
+      signal: AbortSignal.timeout(3500),
+    });
+    if (res.ok) {
+      const row = await res.json();
+      if (row && !row.error && row.display_name) {
+        const addr = row.address || {};
+        const street = addr.road || addr.pedestrian || addr.suburb || addr.neighbourhood || 'Riyadh';
+        const buildingNumber = addr.house_number || '';
+        return {
+          id: `osm:${row.place_id || `${round(lat, 4)},${round(lng, 4)}`}`,
+          name: row.name || street,
+          address: row.display_name,
+          street,
+          buildingNumber,
+          lat,
+          lng,
+          type: row.type || 'address',
+        };
+      }
+    }
+  } catch {
+    /* fall through to nearest curated Riyadh landmark */
+  }
+  const nearest = [...RIYADH_PLACES]
+    .sort((a, b) => (haversineKm({ lat, lng }, a) ?? 999) - (haversineKm({ lat, lng }, b) ?? 999))[0];
+  return {
+    id: `pin:${round(lat, 4)},${round(lng, 4)}`,
+    name: nearest ? `Near ${nearest.name}` : 'Selected location',
+    address: nearest ? `Near ${nearest.address}` : `${round(lat, 5)}, ${round(lng, 5)}, Riyadh`,
+    street: nearest?.street || 'Riyadh',
+    buildingNumber: '',
+    lat,
+    lng,
+    type: 'address',
+  };
+}
 
 // ---------------------------------------------------------------------
 // Location endpoints backed by Mapbox (replaces the old Google Maps
@@ -117,7 +234,17 @@ router.get('/search', locationSearchLimiter, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) return res.json({ results: [] });
-    if (!apiKey()) return res.status(502).json({ error: 'Location search is not configured' });
+    if (!apiKey()) {
+      const cacheKey = `osm-s:${q.toLowerCase()}`;
+      const cached = cacheGet(cacheKey);
+      if (cached) return res.json({ results: cached });
+      const remote = await nominatimSearch(q);
+      const local = localRiyadhSearch(q);
+      const seen = new Set(remote.map((r) => r.name.toLowerCase()));
+      const combined = [...remote, ...local.filter((p) => !seen.has(p.name.toLowerCase()))].slice(0, 8);
+      cacheSet(cacheKey, combined);
+      return res.json({ results: combined });
+    }
 
     const lat = num(req.query.lat, RIYADH.lat);
     const lng = num(req.query.lng, RIYADH.lng);
@@ -163,7 +290,14 @@ router.get('/details', locationSearchLimiter, async (req, res) => {
   try {
     const id = String(req.query.id || '').trim();
     if (!id) return res.status(400).json({ error: 'id is required' });
-    if (!apiKey()) return res.status(502).json({ error: 'Location lookup is not configured' });
+    if (!apiKey() || id.startsWith('riyadh:') || id.startsWith('osm:')) {
+      const found =
+        osmPlaceCache.get(id) ||
+        RIYADH_PLACES.find((p) => p.id === id) ||
+        null;
+      if (found) return res.json({ place: found });
+      if (!apiKey()) return res.status(404).json({ error: 'Could not read this location' });
+    }
 
     const token = sessionToken(req.query.token);
     const cacheKey = `d:${id}`;
@@ -191,7 +325,14 @@ router.get('/reverse', locationReverseLimiter, async (req, res) => {
     const lat = num(req.query.lat);
     const lng = num(req.query.lng);
     if (lat == null || lng == null) return res.status(400).json({ error: 'lat and lng are required' });
-    if (!apiKey()) return res.status(502).json({ error: 'Location lookup is not configured' });
+    if (!apiKey()) {
+      const cacheKey = `osm-r:${round(lat, 4)}:${round(lng, 4)}`;
+      const cached = cacheGet(cacheKey);
+      if (cached) return res.json({ place: cached });
+      const place = await nominatimReverse(lat, lng);
+      cacheSet(cacheKey, place);
+      return res.json({ place });
+    }
 
     const cacheKey = `r:${round(lat, 4)}:${round(lng, 4)}`;
     const cached = cacheGet(cacheKey);
@@ -216,7 +357,12 @@ router.get('/nearby', locationNearbyLimiter, async (req, res) => {
     const lat = num(req.query.lat);
     const lng = num(req.query.lng);
     if (lat == null || lng == null) return res.status(400).json({ error: 'lat and lng are required' });
-    if (!apiKey()) return res.status(502).json({ error: 'Nearby places are not configured' });
+    if (!apiKey()) {
+      const sorted = [...RIYADH_PLACES]
+        .sort((a, b) => (haversineKm({ lat, lng }, a) ?? 999) - (haversineKm({ lat, lng }, b) ?? 999))
+        .slice(0, 8);
+      return res.json({ places: sorted });
+    }
 
     // radius is accepted for API compatibility; Search Box category search
     // ranks by proximity instead of hard-clipping to a circle.

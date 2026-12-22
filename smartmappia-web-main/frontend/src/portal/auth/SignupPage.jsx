@@ -31,7 +31,7 @@ import { isPasswordValid, getPasswordValidationError } from '../lib/passwordVali
 import { getEmailError, getNameError, MAX_NAME_LENGTH } from '../lib/fieldValidation';
 import { COMPANY } from '../../config/company';
 
-import { Capacitor } from '@capacitor/core';
+import { isMobileAppView } from '../lib/platformView';
 import MobileSignUpScreen from './mobile/screens/SignUpScreen';
 import MobileConfirmationSentScreen from './mobile/screens/ConfirmationSentScreen';
 
@@ -587,7 +587,7 @@ export default function SignupPage() {
     }
   }
   
-  if (Capacitor.isNativePlatform()) {
+  if (isMobileAppView()) {
     if (confirmSent) {
       return (
         <MobileConfirmationSentScreen

@@ -16,17 +16,7 @@ import { mapConfiguration } from '../lib/mapProvider';
 
 const GoogleMap = lazy(() => import('./google/GoogleMap.jsx'));
 const MapboxMap = lazy(() => import('./mapbox/MapboxMap.jsx'));
-
-function MapConfigurationError({ detail }) {
-  console.error(`Map configuration error: ${detail}`);
-  return (
-    <div className="w-full h-full flex items-center justify-center" style={{ background: '#F3F4F6' }}>
-      <p className="text-sm font-bold text-brand-grey px-6 text-center">
-        The map is not configured. Please contact support.
-      </p>
-    </div>
-  );
-}
+const OsmMap = lazy(() => import('./osm/OsmMap.jsx'));
 
 function MapLegend({ items }) {
   if (!items?.length) return null;
@@ -64,7 +54,11 @@ export default function RideMap({
   initialCenter = null,
   children = null,
 }) {
-  const MapRenderer = mapConfiguration.provider === 'mapbox' ? MapboxMap : GoogleMap;
+  const MapRenderer = mapConfiguration.error
+    ? OsmMap
+    : mapConfiguration.provider === 'mapbox'
+      ? MapboxMap
+      : GoogleMap;
 
   return (
     <div
@@ -74,19 +68,15 @@ export default function RideMap({
       <Suspense
         fallback={<div className="w-full h-full animate-pulse" style={{ background: '#F3F4F6' }} />}
       >
-        {mapConfiguration.error ? (
-          <MapConfigurationError detail={mapConfiguration.error} />
-        ) : (
-          <MapRenderer
-            markers={markers}
-            line={line}
-            follow={follow}
-            followTarget={followTarget}
-            interactive={interactive}
-            onIdle={onIdle}
-            initialCenter={initialCenter}
-          />
-        )}
+        <MapRenderer
+          markers={markers}
+          line={line}
+          follow={follow}
+          followTarget={followTarget}
+          interactive={interactive}
+          onIdle={onIdle}
+          initialCenter={initialCenter}
+        />
       </Suspense>
 
       {legend && <MapLegend items={legend} />}

@@ -4,7 +4,7 @@
 // a service. Add new services here as the platform grows.
 // ---------------------------------------------------------------------
 import { Link } from 'react-router-dom';
-import { Plane, UtensilsCrossed, ReceiptText, ArrowRight, ShieldCheck } from 'lucide-react';
+import { Plane, UtensilsCrossed, ShoppingBag, ReceiptText, ArrowRight, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../lib/AuthProvider';
 import { PortalShell, Card } from '../components/ui';
 
@@ -54,7 +54,7 @@ export default function HomePage() {
       <div className="w-full">
         <h2 className="text-xl font-black text-brand-black mb-4">Choose a service</h2>
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)] gap-4 lg:gap-6 items-start">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
             <ServiceCard
               to="/book"
               icon={Plane}
@@ -68,6 +68,13 @@ export default function HomePage() {
               title="Food Delivery"
               description="Order from local restaurants, delivered to your door."
               cta="Browse restaurants"
+            />
+            <ServiceCard
+              to="/shop"
+              icon={ShoppingBag}
+              title="Shop & Groceries"
+              description="Order groceries, essentials, and gifts from partner stores."
+              cta="Browse stores"
             />
           </div>
 
