@@ -4,7 +4,7 @@
 // ONE place where a successful gateway charge becomes a confirmed order,
 // for all three verticals. There is no admin review step on the card path:
 // Tap already told us the money moved, and a human re-checking that adds
-// delay without adding certainty. (Manual STC Pay still goes through admin
+// delay without adding certainty. (Manual GCash or Maya still goes through admin
 // verification — that path has only a screenshot behind it, which is why it
 // needs a human. This module is not involved there.)
 //

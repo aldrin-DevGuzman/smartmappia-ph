@@ -22,7 +22,7 @@ import PaymentPanel from './PaymentPanel';
 // against a gateway that might be unconfigured. That still holds; the server
 // checks tapConfigured() explicitly instead of refusing the method outright.
 const PAY_METHODS = [
-  { id: 'stcpay', label: 'STC Pay', hint: 'Transfer + upload the screenshot', icon: Smartphone },
+  { id: 'stcpay', label: 'GCash or Maya', hint: 'Transfer + upload the screenshot', icon: Smartphone },
 ];
 
 // Card is offered here only when the gateway is actually live. The server

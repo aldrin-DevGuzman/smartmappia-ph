@@ -78,7 +78,7 @@ async function setMaxDistanceKm(value, actorId = null) {
   cache.delete('max_distance_km');
 }
 
-// Whether checkout offers STC Pay manual transfer (0044).
+// Whether checkout offers GCash or Maya manual transfer (0044).
 //
 // Returns a boolean. A missing row or table reads as TRUE — the state the
 // platform shipped in before the setting existed — so an un-applied 0044

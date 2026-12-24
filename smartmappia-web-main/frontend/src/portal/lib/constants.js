@@ -251,7 +251,7 @@ export const BADGE_LABELS = {
 //
 // `terms` is the `delivery` object the discovery endpoints return; the bare
 // `deliveryFee` number from an older response is accepted too so a cached
-// bundle degrades to "From SAR 10" instead of throwing.
+// bundle degrades to "From ₱$10" instead of throwing.
 function deliveryBaseFee(terms) {
   const fee = Number(terms && typeof terms === 'object' ? terms.baseFee : terms);
   return Number.isFinite(fee) && fee > 0 ? fee : null;
@@ -325,7 +325,7 @@ export const FOOD_TRACK_STEPS = [
 ];
 
 export const FOOD_PAYMENT_METHODS = {
-  stcpay: 'STC Pay',
+  stcpay: 'GCash or Maya',
   tap: 'Card',
   cash: 'Cash on delivery',
 };
@@ -387,7 +387,7 @@ export function trackStepIndex(steps, orderStatus, deliveryStatus) {
 }
 
 export const SHOP_PAYMENT_METHODS = {
-  stcpay: 'STC Pay',
+  stcpay: 'GCash or Maya',
   tap: 'Card',
   cash: 'Cash on delivery',
 };

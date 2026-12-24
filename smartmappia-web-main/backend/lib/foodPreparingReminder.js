@@ -26,7 +26,7 @@ const { logAudit } = require('./audit');
 const AWAITING_PREPARING = ['pending', 'accepted'];
 
 // A prepaid order sitting at 'pending' with payment still 'awaiting' is
-// blocked on the CUSTOMER paying (or an admin verifying an STC Pay proof),
+// blocked on the CUSTOMER paying (or an admin verifying an GCash or Maya proof),
 // not on the kitchen. Nagging the restaurant about an abandoned checkout is
 // noise it cannot act on. Cash is the exception: it stays 'awaiting' by
 // design until the rider collects at the door, so those are real.

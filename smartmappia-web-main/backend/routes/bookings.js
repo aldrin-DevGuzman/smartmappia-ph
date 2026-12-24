@@ -53,7 +53,7 @@ router.post(
 );
 
 // --- Payments (increments 1 & 2) ---
-// GET  /api/bookings/:bookingCode/payment-instructions -> how to pay (STC Pay)
+// GET  /api/bookings/:bookingCode/payment-instructions -> how to pay (GCash or Maya)
 router.get('/:bookingCode/payment-instructions', getPaymentInstructions);
 
 // POST /api/bookings/:bookingCode/payment-proof/signed-url -> signed upload URL

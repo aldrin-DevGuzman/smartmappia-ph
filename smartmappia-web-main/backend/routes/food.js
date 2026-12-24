@@ -70,7 +70,7 @@ router.post(
     delivery_street: { type: 'string', required: true, maxLength: 200 },
     delivery_building: { type: 'string', required: true, maxLength: 100 },
     contact_phone: { type: 'string', maxLength: 40, nullable: true },
-    // Food is STC Pay only at ORDER CREATION. Card is chosen on the payment
+    // Food is GCash or Maya only at ORDER CREATION. Card is chosen on the payment
     // step via /orders/:code/charge, never as a checkout method, so an order
     // can never be created against a gateway that might be unconfigured.
     payment_method: { type: 'string', enum: ['stcpay', 'tap'] },
@@ -89,7 +89,7 @@ router.patch(
   updateOrderContact
 );
 
-// --- Payment (STC Pay manual proof; Tap deferred) ---
+// --- Payment (GCash or Maya manual proof; Tap deferred) ---
 router.get('/orders/:code/pay', requireAuth, getPaymentInfo);
 router.post(
   '/orders/:code/pay/signed-url',

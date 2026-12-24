@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------
 // Ledger math (spec §12). Pure functions — no database, no side effects.
 //
-// In the manual STC Pay flow the passenger pays Smart Mappia directly, so
+// In the manual GCash or Maya flow the passenger pays Smart Mappia directly, so
 // the platform collects the full fare and owes the driver their net share.
 //
 //   platform_commission = gross_fare * commissionRate

@@ -24,7 +24,7 @@ import PaymentPanel from '../food/PaymentPanel';
 const PAY_METHODS = [
   {
     id: 'stcpay',
-    label: 'STC Pay',
+    label: 'GCash or Maya',
     hint: 'Transfer now and upload the receipt.',
     icon: Smartphone,
   },

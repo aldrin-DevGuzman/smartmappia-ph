@@ -197,7 +197,7 @@ async function checkout(req, res) {
       });
       const message =
         priced.failureReason === 'min_order'
-          ? `Minimum order is SAR ${Number(priced.minOrder).toFixed(2)}. Add SAR ${Number(priced.shortfall).toFixed(2)} more.`
+          ? `Minimum order is ₱${Number(priced.minOrder).toFixed(2)}. Add ₱${Number(priced.shortfall).toFixed(2)} more.`
           : `This store delivers up to ${priced.maxRadiusKm} km. Your address is about ${priced.distanceKm} km away.`;
       return res.status(422).json({ error: message, failure_reason: priced.failureReason, ...priced });
     }
@@ -439,7 +439,7 @@ async function updateOrderContact(req, res) {
   }
 }
 
-// --- Payment: STC Pay (manual, live path) ------------------------------
+// --- Payment: GCash or Maya (manual, live path) ------------------------------
 async function getPaymentInfo(req, res) {
   try {
     const order = await loadOrder(req.params.code);
@@ -453,7 +453,7 @@ async function getPaymentInfo(req, res) {
         amount: order.total,
         currency: 'PHP',
         instructions: [
-          `Pay SAR ${Number(order.total).toFixed(2)} in cash to your rider when the order arrives.`,
+          `Pay ₱${Number(order.total).toFixed(2)} in cash to your rider when the order arrives.`,
         ],
       });
     }
@@ -479,7 +479,7 @@ async function getPaymentInfo(req, res) {
       applePayEnabled: !!config.tap.applePayEnabled,
       instructions: stcPayAvailable
         ? [
-            `Open STC Pay and send SAR ${Number(order.total).toFixed(2)} to ${config.stcPay.number} (${config.stcPay.recipientName}).`,
+            `Open GCash or Maya and send ₱${Number(order.total).toFixed(2)} to ${config.stcPay.number} (${config.stcPay.recipientName}).`,
             `Put your order code ${order.order_code} in the transfer note.`,
             'Take a screenshot of the successful transfer.',
             'Upload that screenshot below to confirm your order.',

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------
-// Passenger: book a trip, then pay (STC Pay proof upload).
+// Passenger: book a trip, then pay (GCash or Maya proof upload).
 // On success -> /track/:code (the Grab-style live tracking screen).
 // ---------------------------------------------------------------------
 import { useState, useEffect } from 'react';
@@ -38,7 +38,7 @@ const FARE = fareBreakdown();
 const AIRPORT_OPTIONS = airportDropdownOptions();
 
 const PAY_METHODS = [
-  { id: 'stcpay_manual', label: 'STC Pay', hint: 'Transfer + upload the screenshot', icon: Smartphone },
+  { id: 'stcpay_manual', label: 'GCash or Maya', hint: 'Transfer + upload the screenshot', icon: Smartphone },
   { id: 'cash', label: 'Cash', hint: 'Pay your driver in cash at pickup', icon: Banknote },
 ];
 
@@ -94,7 +94,7 @@ export default function BookPage() {
 
   const [booking, setBooking] = useState(null);
   const [instructions, setInstructions] = useState(null);
-  // STC Pay manual transfer is a super-admin switch (0044). Absent means
+  // GCash or Maya manual transfer is a super-admin switch (0044). Absent means
   // on, so an older backend that does not send the field still shows it.
   const stcOn = instructions?.stcPayAvailable !== false;
   // The payment step shows ONE method: the one chosen at booking. Stacking
@@ -185,7 +185,7 @@ export default function BookPage() {
   }
 
   async function submitProof() {
-    if (!file) return setError('Please choose a screenshot of your STC Pay transfer.');
+    if (!file) return setError('Please choose a screenshot of your GCash or Maya transfer.');
     setError(null);
     setBusy(true);
     try {
@@ -213,7 +213,7 @@ export default function BookPage() {
   return (
     <PortalShell
       title="Book a Pick & Drop"
-      subtitle={step === 'form' ? `SAR ${FARE.total.toFixed(2)} · Step ${currentStep} of 2` : `Booking ${booking?.bookingCode}`}
+      subtitle={step === 'form' ? `₱${FARE.total.toFixed(2)} · Step ${currentStep} of 2` : `Booking ${booking?.bookingCode}`}
       onBack={step === 'pay' ? () => setStep('form') : () => navigate('/')}
     >
       {step === 'cash' && booking && (
@@ -240,7 +240,7 @@ export default function BookPage() {
                   <span className="text-sm font-bold text-brand-dark">Pay your driver in cash at pickup</span>
                 </div>
                 <span className="text-2xl font-black text-brand-orange tabular-nums shrink-0">
-                  SAR {FARE.total.toFixed(2)}
+                  ₱{FARE.total.toFixed(2)}
                 </span>
               </div>
               <p className="text-sm text-brand-grey text-center">
@@ -418,14 +418,14 @@ export default function BookPage() {
                     <CreditCard size={16} />
                   </span>
                   <div>
-                    <h3 className="font-black text-brand-black text-sm">Pay via STC Pay</h3>
+                    <h3 className="font-black text-brand-black text-sm">Pay via GCash or Maya</h3>
                     <p className="text-xs text-brand-grey">Transfer the exact amount below</p>
                   </div>
                 </div>
 
                 <div className="rounded-2xl border border-brand-border divide-y divide-brand-border overflow-hidden">
                   {[
-                    { key: 'number', label: 'STC Pay number', value: instructions.stcPay?.number || '—' },
+                    { key: 'number', label: 'GCash or Maya number', value: instructions.stcPay?.number || '—' },
                     { key: 'name', label: 'Recipient', value: instructions.stcPay?.recipientName },
                     { key: 'ref', label: 'Reference (add as note)', value: instructions.reference, mono: true },
                   ].map(({ key, label, value, mono }) => (
@@ -451,7 +451,7 @@ export default function BookPage() {
                   <div className="flex items-center justify-between px-4 py-4 bg-brand-warm">
                     <span className="text-sm font-bold text-brand-dark">Total to pay</span>
                     <span className="text-2xl font-black text-brand-orange tabular-nums">
-                      SAR {Number(instructions.fare?.total ?? instructions.amount).toFixed(2)}
+                      ₱{Number(instructions.fare?.total ?? instructions.amount).toFixed(2)}
                     </span>
                   </div>
                 </div>
@@ -495,7 +495,7 @@ export default function BookPage() {
                   ) : (
                     <>
                       <FileImage className="w-8 h-8 text-brand-grey" />
-                      <span className="text-sm font-bold text-brand-dark">Upload STC Pay screenshot</span>
+                      <span className="text-sm font-bold text-brand-dark">Upload GCash or Maya screenshot</span>
                       <span className="text-xs text-brand-grey">PNG, JPG, or PDF</span>
                     </>
                   )}

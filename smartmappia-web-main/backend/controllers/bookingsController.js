@@ -153,7 +153,7 @@ async function createBooking(req, res) {
         // at its 'awaiting_proof' default until the ride completes, so
         // revenue stats (which count 'verified') stay honest.
         ...(isCash ? { booking_status: 'confirmed' } : {}),
-        // booking_code, payment_status (and booking_status for STC Pay)
+        // booking_code, payment_status (and booking_status for GCash or Maya)
         // come from database defaults.
       });
 
@@ -187,7 +187,7 @@ async function createBooking(req, res) {
     ]);
 
     // Cash bookings are already confirmed — find a driver right away
-    // (STC Pay bookings dispatch after the payment is verified).
+    // (GCash or Maya bookings dispatch after the payment is verified).
     if (isCash) {
       // Lazy require: dispatch depends on realtime/geo (see lib/payments.js).
       const { startRideDispatch } = require('../lib/dispatch');

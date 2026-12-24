@@ -514,7 +514,7 @@ async function updateSettings(req, res) {
 
     // One audit row per setting touched, not one per request: resourceId is
     // the setting key, and a row naming two keys at once cannot answer
-    // "who turned STC Pay off" without parsing meta.
+    // "who turned GCash or Maya off" without parsing meta.
     for (const [key, value] of Object.entries(changed)) {
       await logAudit({
         actorId: req.adminId,

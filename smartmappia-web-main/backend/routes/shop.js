@@ -93,7 +93,7 @@ router.patch(
   updateOrderContact
 );
 
-// --- Payment (STC Pay manual proof; Tap deferred) ---
+// --- Payment (GCash or Maya manual proof; Tap deferred) ---
 router.get('/orders/:code/pay', requireAuth, getPaymentInfo);
 router.post(
   '/orders/:code/pay/signed-url',

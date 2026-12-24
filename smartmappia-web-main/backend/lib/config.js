@@ -63,10 +63,10 @@ const config = {
 
   // Legacy knob, read by nothing. Kept so an existing PAYMENT_MODE in a
   // deployed .env stays harmless. Which methods are actually offered is
-  // derived from config: STC Pay is always on, card follows tap.secretKey.
+  // derived from config: GCash or Maya is always on, card follows tap.secretKey.
   paymentMode: process.env.PAYMENT_MODE || 'stcpay_manual',
 
-  // STC Pay recipient details shown to the passenger (spec §6).
+  // GCash or Maya recipient details shown to the passenger (spec §6).
   stcPay: {
     number: process.env.SMART_MAPPIA_STCPAY_NUMBER || '',
     recipientName: process.env.SMART_MAPPIA_STCPAY_NAME || 'Smart Mappia',
@@ -277,11 +277,11 @@ const config = {
     // place large unpaid orders and freeze a store's catalogue at zero.
     // The sweeper cancels unpaid orders older than this and puts the stock
     // back. Cash is NOT exempt while still pending — payment_method is a free
-    // client choice at checkout, so exempting it left no expiry at all. Must stay comfortably longer than the STC Pay manual
+    // client choice at checkout, so exempting it left no expiry at all. Must stay comfortably longer than the GCash or Maya manual
     // verification turnaround or genuine customers lose their basket while
     // an admin is still reviewing the proof.
     orderExpiryMinutes: toNumber(process.env.SHOP_ORDER_EXPIRY_MINUTES, 30),
-    // A store may accept before an STC Pay proof is verified, which is
+    // A store may accept before an GCash or Maya proof is verified, which is
     // legitimate. But an accepted-and-never-paid order is no longer 'pending',
     // so the window above never reaches it and its stock stays reserved
     // forever. Longer, so a genuine proof still has time to be reviewed.
@@ -321,7 +321,7 @@ const config = {
 
   // Tap Payments — the online card gateway (cards, mada, Apple Pay, and
   // saved cards). Keep secretKey unset and every card endpoint answers 503
-  // "not configured" while manual STC Pay stays the live path.
+  // "not configured" while manual GCash or Maya stays the live path.
   tap: {
     secretKey: process.env.TAP_SECRET_KEY || '',
     // Public/publishable key. Safe in a browser; mirrored here only so the

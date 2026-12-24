@@ -535,7 +535,7 @@ async function sweepAbandonedShopDeliveries() {
 //
 //   ACCEPTED + awaiting + non-cash
 //     The subtler leak. acceptOrderCore has no payment gate — a store can
-//     accept before the STC Pay proof is verified, which is legitimate. But
+//     accept before the GCash or Maya proof is verified, which is legitimate. But
 //     once accepted the order is no longer `pending`, so a pending-only
 //     sweep skipped it forever: dispatch never starts (loadShopTarget needs
 //     paid-or-cash), the stock stays reserved, and the store has already

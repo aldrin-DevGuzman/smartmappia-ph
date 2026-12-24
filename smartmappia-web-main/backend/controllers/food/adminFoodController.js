@@ -626,7 +626,7 @@ async function listOrders(req, res) {
     }
 
     // Short-lived signed download URLs so the admin can VIEW the uploaded
-    // STC Pay screenshots (mirrors the rides implementation). Best-effort:
+    // GCash or Maya screenshots (mirrors the rides implementation). Best-effort:
     // a broken path must not take the whole list down.
     const proofUrlByOrder = new Map();
     await Promise.all(

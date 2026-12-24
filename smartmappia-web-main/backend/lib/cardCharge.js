@@ -67,7 +67,7 @@ async function chargeForOrder({
     return {
       kind: 'error',
       status: 503,
-      error: 'Card payment is not available yet. Please pay with STC Pay.',
+      error: 'Card payment is not available yet. Please pay with GCash or Maya.',
     };
   }
 
@@ -221,7 +221,7 @@ function interpretCharge(charge) {
       kind: 'declined',
       message:
         (charge.response && charge.response.message) ||
-        'That card was declined. Try another card or pay with STC Pay.',
+        'That card was declined. Try another card or pay with GCash or Maya.',
       chargeId: charge.id,
     };
   }

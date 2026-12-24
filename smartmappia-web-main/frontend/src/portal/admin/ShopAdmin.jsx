@@ -465,7 +465,7 @@ export default function ShopAdmin() {
       </div>
       <div className="flex flex-wrap gap-2">
         {row.payment_status === 'awaiting' && row.payment_method === 'stc_pay' && (
-          <button onClick={() => setStcPayLightbox(row)} className={btnGhost + ' !text-xs'}><FileText className="w-3.5 h-3.5 mr-1" /> View STC Pay Screenshot</button>
+          <button onClick={() => setStcPayLightbox(row)} className={btnGhost + ' !text-xs'}><FileText className="w-3.5 h-3.5 mr-1" /> View GCash or Maya Screenshot</button>
         )}
         {row.status === 'pending' && row.merchant?.credit_remaining >= 300 && (
           <button onClick={async () => { if (await confirmAction({ title: 'Accept Order', text: 'Accept this order on behalf of the store?', confirmText: 'Accept' })) { setBusyId(row.order_code); try { await api.adminShopAcceptOrder(row.order_code); notifySuccess('Order accepted'); setTick(t => t + 1); } catch {} finally { setBusyId(null); } }}} disabled={busyId === row.order_code} className={btnPrimary + ' !text-xs'}><Check className="w-3.5 h-3.5 mr-1" /> Accept</button>
@@ -678,7 +678,7 @@ export default function ShopAdmin() {
 
       {stcPayLightbox && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4" onClick={() => setStcPayLightbox(null)}>
-          <img src={stcPayLightbox.stc_pay_screenshot_url} alt="STC Pay screenshot" className="max-w-full max-h-full rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()} />
+          <img src={stcPayLightbox.stc_pay_screenshot_url} alt="GCash or Maya screenshot" className="max-w-full max-h-full rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()} />
         </div>
       )}
 

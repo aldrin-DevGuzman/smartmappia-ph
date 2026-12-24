@@ -202,7 +202,7 @@ Three methods, and which of them a checkout screen may offer is decided **entire
 
 | Method | Availability |
 |---|---|
-| Manual STC Pay | Always. The customer uploads a transfer screenshot; an admin verifies it. |
+| Manual GCash or Maya | Always. The customer uploads a transfer screenshot; an admin verifies it. |
 | Cash | Rides, food and shop deliveries. Settled at the kerb or the door. |
 | Card (Tap: cards, mada, Apple Pay, saved cards) | Only when the backend has a Tap secret key |
 

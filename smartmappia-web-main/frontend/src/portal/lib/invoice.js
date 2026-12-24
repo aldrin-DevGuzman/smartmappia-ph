@@ -313,7 +313,7 @@ async function buildInvoice(model) {
 
 // --- Public helpers ----------------------------------------------------
 
-const FOOD_METHOD_LABELS = { stcpay: 'STC Pay', tap: 'Card (Tap)', cash: 'Cash on delivery' };
+const FOOD_METHOD_LABELS = { stcpay: 'GCash or Maya', tap: 'Card (Tap)', cash: 'Cash on delivery' };
 
 export function downloadFoodInvoice({ order, items, merchant, customerName, driverName }) {
   const dateISO = order.delivered_at || order.created_at;
@@ -403,7 +403,7 @@ export function downloadRideInvoice({ booking, customerName, driverName }) {
     grandTotal: booking.total_amount ?? booking.fare_amount,
     currency,
     paymentStatus: booking.payment_status,
-    paymentMethod: booking.payment_method || 'STC Pay',
+    paymentMethod: booking.payment_method || 'GCash or Maya',
     reference: booking.booking_code,
     trackUrl: `${window.location.origin}/track/${booking.booking_code}`,
   });

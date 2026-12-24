@@ -102,7 +102,7 @@ async function acceptRide(req, res) {
 
     const booking = await driverRepository.bookingByCode(req.params.bookingCode);
     if (!booking) return res.status(404).json({ error: 'Ride not found' });
-    // Cash rides are ready on creation; STC Pay rides only once verified.
+    // Cash rides are ready on creation; GCash or Maya rides only once verified.
     if (booking.payment_status !== 'verified' && booking.payment_method !== 'cash') {
       return res.status(409).json({ error: 'Ride is not ready to be accepted yet' });
     }

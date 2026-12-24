@@ -27,7 +27,7 @@ async function loadBooking(bookingCode) {
   return paymentProofRepository.bookingForPayment(bookingCode);
 }
 
-// Cash rides pay the driver at pickup — none of the online STC Pay proof
+// Cash rides pay the driver at pickup — none of the online GCash or Maya proof
 // endpoints apply. The frontend never calls them for cash, so this is a
 // defensive 409 for a mismatched client.
 function cashBlocked(res, booking) {
@@ -74,7 +74,7 @@ async function getPaymentInstructions(req, res) {
         total: payable,
         currency: fare.currency,
       },
-      // Manual STC Pay transfer, which a super admin can retire from the
+      // Manual GCash or Maya transfer, which a super admin can retire from the
       // admin portal once card is settling reliably (0044). The details and
       // the instructions are withheld together with the flag - leaving the
       // account number in a response the UI no longer renders is how a
@@ -95,7 +95,7 @@ async function getPaymentInstructions(req, res) {
       applePayEnabled: !!config.tap.applePayEnabled,
       instructions: stcPayAvailable
         ? [
-            `Open STC Pay and send ${payable} ${booking.currency} to ${config.stcPay.number} (${config.stcPay.recipientName}).`,
+            `Open GCash or Maya and send ₱${payable} to ${config.stcPay.number} (${config.stcPay.recipientName}).`,
             `Put your booking code ${booking.booking_code} in the transfer note.`,
             'Take a screenshot of the successful transfer.',
             'Upload that screenshot as your payment proof to confirm your booking.',

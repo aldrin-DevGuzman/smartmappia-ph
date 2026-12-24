@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------
-// Shared payment panel — STC Pay manual proof + card (Tap).
+// Shared payment panel — GCash or Maya manual proof + card (Tap).
 //
 // Used by all THREE services: food and shop checkout/tracking, and rides
 // via PayPage. Adding the `ride` entry to the map below is what let the
@@ -19,7 +19,7 @@ import { fmtSAR } from '../lib/constants';
 import CardPaySection from '../components/CardPaySection';
 import { Card, Field, fileInputClass, btnGhost, Spinner } from '../components/ui';
 
-// Which api methods to drive. The STC Pay proof flow is byte-for-byte the
+// Which api methods to drive. The GCash or Maya proof flow is byte-for-byte the
 // same in all three verticals — only the endpoints differ — so the panel is
 // parameterised rather than copied.
 const API_BY_VERTICAL = {
@@ -55,7 +55,7 @@ export default function PaymentPanel({ code, onPaid, vertical = 'food' }) {
     calls.paymentInfo(code).then(setInfo).catch((e) => setLoadErr(e.message));
   }, [code, calls]);
 
-  // STC Pay manual transfer is a super-admin switch (0044). Absent means
+  // GCash or Maya manual transfer is a super-admin switch (0044). Absent means
   // on, so an older backend that does not send the field still shows it.
   const stcOn = info?.stcPayAvailable !== false;
 
@@ -68,7 +68,7 @@ export default function PaymentPanel({ code, onPaid, vertical = 'food' }) {
   const chosenCard = info?.paymentMethod === 'tap';
 
   async function submitProof() {
-    if (!file) return setError('Please choose a screenshot of your STC Pay transfer.');
+    if (!file) return setError('Please choose a screenshot of your GCash or Maya transfer.');
     const check = validateUploadFile(file);
     if (!check.ok) return setError(check.error);
 
@@ -136,7 +136,7 @@ export default function PaymentPanel({ code, onPaid, vertical = 'food' }) {
       {!chosenCard && stcOn && (
         <>
       <div className="bg-brand-warm border border-brand-border rounded-xl p-4 space-y-2 text-sm">
-        <div className="flex justify-between"><span className="text-brand-grey">Send via STC Pay to</span><span className="font-bold">{info.stcPay?.number || 'Number pending'}</span></div>
+        <div className="flex justify-between"><span className="text-brand-grey">Send via GCash or Maya to</span><span className="font-bold">{info.stcPay?.number || 'Number pending'}</span></div>
         <div className="flex justify-between"><span className="text-brand-grey">Recipient</span><span className="font-bold">{info.stcPay?.recipientName}</span></div>
         <div className="flex justify-between pt-2 border-t border-brand-border">
           <span className="text-brand-grey font-bold">Total to pay</span>
@@ -150,7 +150,7 @@ export default function PaymentPanel({ code, onPaid, vertical = 'food' }) {
       </ol>
 
       <div className="mt-5">
-        <Field label="Upload your STC Pay screenshot">
+        <Field label="Upload your GCash or Maya screenshot">
           <input
             type="file"
             accept={UPLOAD_ACCEPT}

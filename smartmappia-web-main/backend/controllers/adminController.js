@@ -432,7 +432,7 @@ async function assignDriver(req, res) {
     const booking = await loadBooking(req.params.bookingCode);
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
     // Cash bookings are confirmed on creation (fare collected at pickup);
-    // STC Pay bookings need a verified payment before a driver is assigned.
+    // GCash or Maya bookings need a verified payment before a driver is assigned.
     if (booking.payment_status !== 'verified' && booking.payment_method !== 'cash') {
       return res.status(409).json({ error: 'Cannot assign a driver before payment is verified' });
     }

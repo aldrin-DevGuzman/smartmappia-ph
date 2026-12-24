@@ -238,7 +238,7 @@ async function advanceOrderStatusCore({ orderCode, actorId, actorRole, status })
 // refund bookkeeping rather than growing a second, subtly different copy.
 //
 // Refunding a paid order stays a separate, deliberate admin action — the
-// money went out by card or STC Pay and comes back the same way, by hand.
+// money went out by card or GCash or Maya and comes back the same way, by hand.
 // What this guarantees is that it cannot be forgotten: the order lands in the
 // admin refund queue (cancelled + still paid), and refundDue comes back so
 // the customer can be told.

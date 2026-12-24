@@ -330,7 +330,7 @@ export default function TrackPage() {
               <div className="min-w-0">
                 <p className="font-bold text-brand-dark text-sm">Cash trip</p>
                 <p className="text-xs text-brand-grey">
-                  Pay SAR {Number(data.fareAmount).toFixed(2)} to your driver in cash at pickup.
+                  Pay ₱{Number(data.fareAmount).toFixed(2)} to your driver in cash at pickup.
                 </p>
               </div>
             </Card>
@@ -364,7 +364,7 @@ export default function TrackPage() {
                       fare_amount: data.fareAmount,
                       currency: data.currency,
                       payment_status: data.paymentStatus,
-                      payment_method: data.paymentMethod === 'cash' ? 'Cash' : 'STC Pay',
+                      payment_method: data.paymentMethod === 'cash' ? 'Cash' : 'GCash or Maya',
                       passenger_mobile: data.passengerMobile || data.passengerWhatsapp,
                     },
                     customerName: profile?.fullName || user?.email || 'Smart Mappia customer',
@@ -413,7 +413,7 @@ export default function TrackPage() {
             </div>
             <div className="flex justify-between pt-2 border-t border-brand-border text-sm">
               <span className="text-brand-grey">Fare</span>
-              <span className="font-black text-brand-orange">SAR {data.fareAmount}</span>
+              <span className="font-black text-brand-orange">₱{data.fareAmount}</span>
             </div>
           </Card>
 

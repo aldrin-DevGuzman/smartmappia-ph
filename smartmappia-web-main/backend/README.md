@@ -98,7 +98,7 @@ Twelve route modules mounted in `app.js`.
 - `POST /` · `GET /` — create, own history
 - `GET /:code` — summary (public, code-gated) · `POST /:code/cancel`
 - `PATCH /:code/contact` · `POST /:code/rate-driver`
-- `GET /:code/payment-instructions` — STC Pay details and fare
+- `GET /:code/payment-instructions` — GCash or Maya details and fare
 - `POST /:code/payment-proof/signed-url` · `POST /:code/payment-proof`
 
 **Tracking** — `GET /api/tracking/:code` (public, code-gated)
@@ -153,7 +153,7 @@ webhook is shared.
 - `POST /orders` — checkout. Re-reads menu prices, recomputes distance, enforces the SAR 30 minimum
   and 15 km radius. Accepts `Idempotency-Key`.
 - `GET /orders` · `/orders/:code` · `PATCH /orders/:code/contact` · `POST /orders/:code/rate-driver`
-- Payments: `GET|POST /orders/:code/pay[...]` (STC Pay proof) · `POST /orders/:code/charge` (card)
+- Payments: `GET|POST /orders/:code/pay[...]` (GCash or Maya proof) · `POST /orders/:code/charge` (card)
 - `POST /events`
 
 **Admin** — `/api/admin` (entire router behind `requireAdmin`)

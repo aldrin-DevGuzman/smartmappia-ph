@@ -269,7 +269,7 @@ async function advanceOrderStatusCore({ orderCode, status, actorId, actorRole })
 // own cancel button) the merchant itself.
 //
 // Refunding a paid order stays a separate, deliberate admin action: the money
-// went out by card or STC Pay and comes back the same way, by hand. What this
+// went out by card or GCash or Maya and comes back the same way, by hand. What this
 // DOES guarantee is that the refund cannot be forgotten — the order lands in
 // the admin refund queue (status cancelled + payment_status paid), and the
 // caller is told refundDue so the customer can be told too.

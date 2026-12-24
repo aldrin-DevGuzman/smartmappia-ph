@@ -277,7 +277,7 @@ router.patch(
   }),
   food.advanceOrderStatus
 );
-// STC Pay reconciliation
+// GCash or Maya reconciliation
 router.post('/food/orders/:code/verify-payment', food.verifyPayment);
 router.post(
   '/food/orders/:code/assign-driver',

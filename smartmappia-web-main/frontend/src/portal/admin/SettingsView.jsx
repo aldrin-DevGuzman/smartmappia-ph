@@ -8,10 +8,10 @@
 //   * the maximum distance, which replaced DELIVERY_MAX_RADIUS_KM - that
 //     lived only in the .env on the server, applied to food and shop but not
 //     to rides, and could not be seen from anywhere in the portal.
-//   * whether STC Pay manual transfer is offered at checkout (0044).
+//   * whether GCash or Maya manual transfer is offered at checkout (0044).
 //
 // They save independently. The backend PATCH treats an absent field as
-// "unchanged", so turning STC Pay off cannot disturb the distance limit.
+// "unchanged", so turning GCash or Maya off cannot disturb the distance limit.
 // ---------------------------------------------------------------------
 import { useEffect, useState } from 'react';
 import { Ruler, Save, Smartphone } from 'lucide-react';
@@ -72,8 +72,8 @@ export default function SettingsView() {
       setStcPay(res.stcpay_enabled !== false);
       notifySuccess(
         res.stcpay_enabled !== false
-          ? 'STC Pay is now shown at checkout.'
-          : 'STC Pay is now hidden at checkout.'
+          ? 'GCash or Maya is now shown at checkout.'
+          : 'GCash or Maya is now hidden at checkout.'
       );
     } catch {
       /* surfaced by the api client; state is left as it was */
@@ -160,7 +160,7 @@ export default function SettingsView() {
         <div className="flex items-start gap-3">
           <Smartphone className="w-5 h-5 text-brand-orange mt-0.5 shrink-0" />
           <div>
-            <h3 className="font-semibold">STC Pay (manual transfer)</h3>
+            <h3 className="font-semibold">GCash or Maya (manual transfer)</h3>
             <p className="text-sm text-gray-500 mt-1">
               The pay-by-transfer-and-upload-a-screenshot option, across Pick &amp; Drop, food and
               shop. It exists because card payment did not. Hiding it here removes it from
@@ -178,7 +178,7 @@ export default function SettingsView() {
             onChange={(e) => saveStcPay(e.target.checked)}
           />
           <span className="text-sm">
-            <span className="font-medium">Show STC Pay at checkout</span>
+            <span className="font-medium">Show GCash or Maya at checkout</span>
             <span className="block text-gray-500">
               Turn this off only once card payments are settling reliably. With it off and card
               unavailable, customers are left with cash only.

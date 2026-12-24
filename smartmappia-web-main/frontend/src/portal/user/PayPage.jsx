@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------
 // Standalone payment screen for an existing booking: /pay/:code
-// Shows the STC Pay instructions + itemized fare, and lets the passenger
+// Shows the GCash or Maya instructions + itemized fare, and lets the passenger
 // upload their transfer screenshot. On success -> /track/:code.
 // (The booking step lives in BookPage; this is the same UI, deep-linkable.)
 // ---------------------------------------------------------------------
@@ -17,7 +17,7 @@ export default function PayPage() {
   const { code } = useParams();
   const navigate = useNavigate();
   const [instructions, setInstructions] = useState(null);
-  // STC Pay manual transfer is a super-admin switch (0044). Absent means
+  // GCash or Maya manual transfer is a super-admin switch (0044). Absent means
   // on, so an older backend that does not send the field still shows it.
   const stcOn = instructions?.stcPayAvailable !== false;
   // The payment step shows ONE method: the one chosen at booking. Stacking
@@ -37,7 +37,7 @@ export default function PayPage() {
   }, [code]);
 
   async function submitProof() {
-    if (!file) return setError('Please choose a screenshot of your STC Pay transfer.');
+    if (!file) return setError('Please choose a screenshot of your GCash or Maya transfer.');
     setError(null);
     setBusy(true);
     try {
@@ -53,7 +53,7 @@ export default function PayPage() {
   }
 
   return (
-    <PortalShell title="Pay with STC Pay" subtitle={code} onBack={() => navigate('/')}>
+    <PortalShell title="Pay with GCash or Maya" subtitle={code} onBack={() => navigate('/')}>
       {loadErr && (
         <div className="max-w-xl mx-auto p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium">{loadErr}</div>
       )}
@@ -91,18 +91,18 @@ export default function PayPage() {
             </div>
 
             <div className="bg-brand-warm border border-brand-border rounded-xl p-4 space-y-2 text-sm">
-              <div className="flex justify-between"><span className="text-brand-grey">Send via STC Pay to</span><span className="font-bold">{instructions.stcPay?.number || '—'}</span></div>
+              <div className="flex justify-between"><span className="text-brand-grey">Send via GCash or Maya to</span><span className="font-bold">{instructions.stcPay?.number || '—'}</span></div>
               <div className="flex justify-between"><span className="text-brand-grey">Recipient</span><span className="font-bold">{instructions.stcPay?.recipientName}</span></div>
               {instructions.fare && (
                 <>
-                  <div className="flex justify-between"><span className="text-brand-grey">Base fare</span><span>SAR {instructions.fare.base.toFixed(2)}</span></div>
-                  <div className="flex justify-between"><span className="text-brand-grey">Service fee ({instructions.fare.serviceFeePercent}%)</span><span>SAR {instructions.fare.serviceFee.toFixed(2)}</span></div>
+                  <div className="flex justify-between"><span className="text-brand-grey">Base fare</span><span>₱{instructions.fare.base.toFixed(2)}</span></div>
+                  <div className="flex justify-between"><span className="text-brand-grey">Service fee ({instructions.fare.serviceFeePercent}%)</span><span>₱{instructions.fare.serviceFee.toFixed(2)}</span></div>
                   {Number(instructions.fare.vatAmount) > 0 && (
-                    <div className="flex justify-between"><span className="text-brand-grey">{vatLabel(instructions.fare.vatRate)}</span><span>SAR {Number(instructions.fare.vatAmount).toFixed(2)}</span></div>
+                    <div className="flex justify-between"><span className="text-brand-grey">{vatLabel(instructions.fare.vatRate)}</span><span>₱{Number(instructions.fare.vatAmount).toFixed(2)}</span></div>
                   )}
                 </>
               )}
-              <div className="flex justify-between pt-2 border-t border-brand-border"><span className="text-brand-grey font-bold">Total to pay</span><span className="font-black text-brand-orange">SAR {Number(instructions.fare?.total ?? instructions.amount).toFixed(2)}</span></div>
+              <div className="flex justify-between pt-2 border-t border-brand-border"><span className="text-brand-grey font-bold">Total to pay</span><span className="font-black text-brand-orange">₱{Number(instructions.fare?.total ?? instructions.amount).toFixed(2)}</span></div>
               <div className="flex justify-between"><span className="text-brand-grey">Reference (note)</span><span className="font-mono font-bold">{instructions.reference}</span></div>
             </div>
 
@@ -111,7 +111,7 @@ export default function PayPage() {
             </ol>
 
             <div className="mt-5">
-              <Field label="Upload your STC Pay screenshot">
+              <Field label="Upload your GCash or Maya screenshot">
                 <input
                   type="file"
                   accept="image/*,application/pdf"

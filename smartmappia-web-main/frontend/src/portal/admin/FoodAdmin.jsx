@@ -76,8 +76,8 @@ function ImageUploadField({ merchantId, kind, value, onChange }) {
 }
 
 // Item category. The platform markup now comes from the net price (below),
-// not from this bucket — item_type only falls back to a flat margin (SAR 5 /
-// SAR 3) for items left WITHOUT a net price.
+// not from this bucket — item_type only falls back to a flat margin (₱$1 /
+// ₱$1) for items left WITHOUT a net price.
 const ITEM_TYPES = [
   { value: 'meal_package', label: 'Meal / package' },
   { value: 'drink_dessert_addon', label: 'Drink / dessert / add-on' },
@@ -141,7 +141,7 @@ const DEFAULT_SIZE_ROWS = [
 // Live markup preview for the item form: list price - net price.
 function markupHint(price, netPrice) {
   if (netPrice === '' || netPrice == null) {
-    return { text: 'No net price — a flat SAR 5 / SAR 3 margin applies.', tone: 'muted' };
+    return { text: 'No net price — a flat ₱$1 / ₱$1 margin applies.', tone: 'muted' };
   }
   const p = Number(price);
   const n = Number(netPrice);
@@ -472,9 +472,9 @@ export default function FoodAdmin() {
         <div><p className="text-xs text-brand-grey uppercase tracking-wider">Driver</p><p>{row.driver?.name || 'Unassigned'}</p></div>
       </div>
       <div className="flex flex-wrap gap-2">
-        {/* STC Pay screenshot */}
+        {/* GCash or Maya screenshot */}
         {row.payment_status === 'awaiting' && row.payment_method === 'stc_pay' && (
-          <button onClick={() => setStcPayLightbox(row)} className={btnGhost + ' !text-xs'}><FileText className="w-3.5 h-3.5 mr-1" /> View STC Pay Screenshot</button>
+          <button onClick={() => setStcPayLightbox(row)} className={btnGhost + ' !text-xs'}><FileText className="w-3.5 h-3.5 mr-1" /> View GCash or Maya Screenshot</button>
         )}
         {/* Accept */}
         {row.status === 'pending' && row.merchant?.credit_remaining >= 300 && (
@@ -668,10 +668,10 @@ export default function FoodAdmin() {
         </div>
       )}
 
-      {/* STC Pay Lightbox */}
+      {/* GCash or Maya Lightbox */}
       {stcPayLightbox && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4" onClick={() => setStcPayLightbox(null)}>
-          <img src={stcPayLightbox.stc_pay_screenshot_url} alt="STC Pay screenshot" className="max-w-full max-h-full rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()} />
+          <img src={stcPayLightbox.stc_pay_screenshot_url} alt="GCash or Maya screenshot" className="max-w-full max-h-full rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()} />
         </div>
       )}
 
