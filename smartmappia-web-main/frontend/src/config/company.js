@@ -6,20 +6,20 @@
 export const COMPANY = {
   name: 'Smart Mappia',
 
-  websiteDisplay: 'www.smartmappia.com',
-  websiteUrl: 'https://www.smartmappia.com',
+  websiteDisplay: 'example.ph',
+  websiteUrl: 'https://example.ph',
 
-  email: 'customerservice@smartmappia.com',
+  email: 'support@example.ph',
 
-  phoneDisplay: '+966 56 176 6883',
-  phoneTel: '+966561766883',
-  whatsappDisplay: '+966 56 176 6883',
-  whatsappUrl: 'https://wa.me/966561766883',
+  phoneDisplay: '+63 900 000 0000',
+  phoneTel: '+639000000000',
+  whatsappDisplay: '+63 900 000 0000',
+  whatsappUrl: 'https://wa.me/639000000000',
 
   address: {
-    line1: 'Airport Road, Qurtubah, Riyadh 13244',
-    line2: 'Business Gate, Riyadh, K.S.A',
-    full: 'Airport Road, Qurtubah, Riyadh 13244, Business Gate, Riyadh, K.S.A',
+    line1: 'Manila, Philippines',
+    line2: 'Metro Manila, PH',
+    full: 'Manila, Philippines, Metro Manila, PH',
   },
 
   hours: 'Daily, 7 AM - midnight',

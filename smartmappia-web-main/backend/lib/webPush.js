@@ -3,7 +3,7 @@ const database = require('./database/pool');
 
 const publicKey = process.env.VAPID_PUBLIC_KEY || '';
 const privateKey = process.env.VAPID_PRIVATE_KEY || '';
-const subject = process.env.VAPID_SUBJECT || 'mailto:support@smartmappia.com';
+const subject = process.env.VAPID_SUBJECT || 'mailto:support@example.ph';
 const configured = Boolean(publicKey && privateKey);
 
 if (configured) {

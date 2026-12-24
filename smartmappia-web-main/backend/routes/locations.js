@@ -9,7 +9,7 @@ const { placeFromMapboxReverse, haversineKm } = require('../lib/geo');
 
 const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
 const NOMINATIM_HEADERS = {
-  'User-Agent': 'SmartMappia/1.0 (https://smartmappia.com)',
+  'User-Agent': 'SmartMappia/1.0 (https://example.ph)',
   'Accept-Language': 'en',
 };
 
