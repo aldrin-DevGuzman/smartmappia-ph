@@ -6,7 +6,7 @@ import { useRef, useState, useEffect } from 'react';
 import { PhoneIcon, ChevronDownIcon } from './icons';
 
 const COUNTRY_CODES = [
-  { code: '+966', flag: '🇸🇦', label: 'Saudi Arabia' },
+  { code: '+63', flag: '🇸🇦', label: 'Philippines' },
   { code: '+971', flag: '🇦🇪', label: 'UAE' },
   { code: '+20', flag: '🇪🇬', label: 'Egypt' },
   { code: '+1', flag: '🇺🇸', label: 'United States' },

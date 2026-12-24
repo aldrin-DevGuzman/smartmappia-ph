@@ -135,7 +135,7 @@ function FoodScreen() {
           <div>
             <p className="text-[11px] text-brand-grey">Deliver to</p>
             <p className="text-sm font-bold text-brand-black flex items-center gap-1">
-              Riyadh, Al Olaya
+              Makati, Metro Manila
               <ChevronDown className="w-3.5 h-3.5 text-brand-grey" strokeWidth={2.5} />
             </p>
           </div>
@@ -402,7 +402,7 @@ function ShopScreen() {
                 <p className="text-xs font-bold text-brand-black truncate">{p.name}</p>
                 <p className="text-[9px] text-brand-grey truncate">{p.store}</p>
                 <div className="flex items-center justify-between mt-1">
-                  <p className="text-sm text-brand-orange font-black">SAR {p.price}</p>
+                  <p className="text-sm text-brand-orange font-black">₱{p.price}</p>
                   <span className="w-7 h-7 rounded-lg bg-brand-warm border border-brand-orange/20 flex items-center justify-center">
                     <Plus className="w-4 h-4 text-brand-orange" strokeWidth={2.5} />
                   </span>

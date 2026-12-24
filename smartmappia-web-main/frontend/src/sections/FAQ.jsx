@@ -6,7 +6,7 @@ const faqs = [
   {
     question: "What is SmartMappia?",
     answer:
-      "SmartMappia is an all-in-one app for Riyadh. Order food from local restaurants, shop everyday essentials, send packages, and book airport pick & drop rides, all with real-time tracking and Smart Rewards.",
+      "SmartMappia is an all-in-one app for Metro Manila. Order food from local restaurants, shop everyday essentials, send packages, and book airport pick & drop rides, all with real-time tracking and Smart Rewards.",
   },
   {
     question: "Is the airport transfer rate fixed?",
@@ -14,7 +14,7 @@ const faqs = [
       "Yes, our rates are fully transparent. Whether you're arriving or departing, prices range from 80 to 100 SR depending on the terminal, with no hidden charges, ever.",
   },
   {
-    question: "Which districts in Riyadh do you cover?",
+    question: "Which areas in Metro Manila do you cover?",
     answer:
       "We're currently active in Malaz, Sulamania, Olaya, and Batha, and constantly expanding to serve more areas soon.",
   },
@@ -109,7 +109,7 @@ const FAQ = () => {
           </h2>
           <p className="text-brand-grey text-base mt-4 font-medium max-w-xl mx-auto">
             Quick answers about what the app does, where it works, and how it helps
-            you across Riyadh.
+            you across Metro Manila.
           </p>
         </motion.div>
 

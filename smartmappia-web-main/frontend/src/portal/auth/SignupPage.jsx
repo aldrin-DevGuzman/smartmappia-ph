@@ -44,7 +44,7 @@ const GENDERS = [
 ];
 
 const PHONE_REGIONS = [
-  { value: '+966', label: '+966 SA' },
+  { value: '+63', label: '+63 PH' },
   { value: '+971', label: '+971 AE' },
   { value: '+965', label: '+965 KW' },
   { value: '+973', label: '+973 BH' },
@@ -194,7 +194,7 @@ function CustomDropdown({
   );
 }
 
-function PhoneNumberField({ region, onRegionChange, local, onLocalChange, hasError, placeholder = '5XXXXXXXX' }) {
+function PhoneNumberField({ region, onRegionChange, local, onLocalChange, hasError, placeholder = '9XXXXXXXXX' }) {
   return (
     <div className="flex gap-2">
       <CustomDropdown
@@ -443,10 +443,10 @@ export default function SignupPage() {
   const [role, setRole] = useState('passenger');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [mobileRegion, setMobileRegion] = useState('+966');
+  const [mobileRegion, setMobileRegion] = useState('+63');
   const [mobileLocal, setMobileLocal] = useState('');
   const [whatsappSameAsMobile, setWhatsappSameAsMobile] = useState(true);
-  const [whatsappRegion, setWhatsappRegion] = useState('+966');
+  const [whatsappRegion, setWhatsappRegion] = useState('+63');
   const [whatsappLocal, setWhatsappLocal] = useState('');
   const [birthDay, setBirthDay] = useState('');
   const [birthMonth, setBirthMonth] = useState('');

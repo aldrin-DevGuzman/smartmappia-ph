@@ -60,7 +60,7 @@ const PickDrop = () => {
               <span className="text-brand-orange">Pick & Drop</span> in seconds
             </h2>
             <p className="text-brand-grey text-base md:text-lg mt-5 leading-relaxed max-w-lg">
-              Door-to-terminal rides across Riyadh. Choose your direction, see your fare instantly, and book with confidence.
+              Door-to-terminal rides across Metro Manila. Choose your direction, see your fare instantly, and book with confidence.
             </p>
 
             <div className="mt-8 grid gap-3">
@@ -142,7 +142,7 @@ const PickDrop = () => {
                 <ArrowRight size={18} className="transition-transform group-hover:translate-x-0.5" />
               </Link>
               <p className="text-center text-[11px] text-brand-grey mt-3">
-                Takes about 2 minutes · Pay securely via STC Pay
+                Takes about 2 minutes · Pay securely online
               </p>
             </div>
           </motion.div>
