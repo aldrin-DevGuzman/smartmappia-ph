@@ -1,0 +1,72 @@
+name: iOS simulator build
+
+on:
+  push:
+    branches: [ios-build-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: smartmappia-web-main/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: smartmappia-web-main/frontend/package-lock.json
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - run: npm ci
+
+      # Compile check only: there is no hosted PH backend yet, so login works
+      # only where a backend runs on the same Mac.
+      - name: Build web bundle and sync iOS
+        env:
+          IOS_LOCAL_API: http://localhost:4000
+        run: npm run mobile:sync:ios:local
+
+      - name: Build unsigned simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios" \
+            CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: .*App/App|BUILD" 
+
+      - name: Package app
+        run: |
+          APP="$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/App.app"
+          test -f "$APP/public/index.html"
+          lipo -archs "$APP/App"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/SmartMappiaPH-simulator.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartMappiaPH-simulator
+          path: ${{ runner.temp }}/SmartMappiaPH-simulator.zip
+          retention-days: 7
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
