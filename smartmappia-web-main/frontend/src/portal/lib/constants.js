@@ -141,7 +141,7 @@ export function whatsappLink(number, text) {
 // through resolveCoordsFromAddress() — that helper falls back to an airport,
 // district, or whole-city centroid when a booking has no pin, which is fine
 // for drawing an approximate marker on a map and actively harmful for
-// navigation. Sending a driver confidently to the middle of Riyadh is worse
+// navigation. Sending a driver confidently to the middle of Metro Manila is worse
 // than admitting we do not know.
 //
 // So, in order: real coordinates, else the customer's own address text (let
@@ -202,7 +202,7 @@ export function liveProductImage(url) {
   return '';
 }
 
-// Absolute timestamps are pinned to Riyadh, not the reader's machine: an
+// Absolute timestamps are pinned to Manila, not the reader's machine: an
 // admin diagnosing an incident from another timezone has to be able to
 // compare what they see here against the server log and a driver's account
 // of when it happened. Pair it with relativeTime() from lib/notifications.js

@@ -84,7 +84,7 @@ export default function BookPage() {
     if (fromLanding) setAirport(fromLanding);
 
     const district = searchParams.get('district');
-    if (district) setHomeAddress((addr) => addr || `${district} District, Riyadh`);
+    if (district) setHomeAddress((addr) => addr || `${district}, Metro Manila`);
   }, [searchParams]);
 
   useEffect(() => {
