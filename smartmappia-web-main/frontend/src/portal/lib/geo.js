@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
-import { AIRPORTS, RIYADH_CENTER } from './constants';
+import { AIRPORTS, MANILA_CENTER } from './constants';
 import { confirmAction } from './notify';
 
 const RIYADH_DISTRICTS = {
@@ -39,7 +39,7 @@ export function resolveCoordsFromAddress(address, lat, lng) {
   for (const [district, coords] of Object.entries(RIYADH_DISTRICTS)) {
     if (lower.includes(district)) return coords;
   }
-  if (lower.includes('riyadh')) return RIYADH_CENTER;
+  if (lower.includes('manila')) return MANILA_CENTER;
   return null;
 }
 

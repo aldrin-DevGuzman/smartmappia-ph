@@ -446,7 +446,7 @@ async function getPaymentInfo(req, res) {
         paymentStatus: order.payment_status,
         paymentMethod: 'cash',
         amount: order.total,
-        currency: 'SAR',
+        currency: 'PHP',
         instructions: [
           `Pay SAR ${Number(order.total).toFixed(2)} in cash to your rider when the order arrives.`,
         ],
@@ -460,7 +460,7 @@ async function getPaymentInfo(req, res) {
       paymentStatus: order.payment_status,
       paymentMethod: order.payment_method,
       amount: order.total,
-      currency: 'SAR',
+      currency: 'PHP',
       // See the note in controllers/paymentsController.js - one switch (0044).
       stcPayAvailable,
       stcPay: stcPayAvailable
