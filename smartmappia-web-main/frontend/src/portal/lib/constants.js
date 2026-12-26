@@ -190,7 +190,7 @@ export const MERCHANT_CREDIT_ALERT = 240; // 80% of the 300 PHP limit
 
 // Currency shown as `₱30.00` consistently across the food screens.
 export function fmtSAR(amount) {
-  return `₱${Number(amount ?? 0).toFixed(2)}`;
+  return `₱${Number(amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 // Merchant-uploaded photos only. Bundled `/products/*.svg` cartoons and
@@ -251,7 +251,7 @@ export const BADGE_LABELS = {
 //
 // `terms` is the `delivery` object the discovery endpoints return; the bare
 // `deliveryFee` number from an older response is accepted too so a cached
-// bundle degrades to "From ₱$10" instead of throwing.
+// bundle degrades to "From ₱10" instead of throwing.
 function deliveryBaseFee(terms) {
   const fee = Number(terms && typeof terms === 'object' ? terms.baseFee : terms);
   return Number.isFinite(fee) && fee > 0 ? fee : null;

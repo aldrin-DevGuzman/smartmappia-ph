@@ -37,7 +37,7 @@ export function resolveCoordsFromAddress(address, lat, lng) {
   const lower = String(address).toLowerCase();
   for (const airport of AIRPORTS) {
     const name = airport.name.toLowerCase();
-    if (lower.includes(name) || lower.includes('king khalid') || lower.includes('kkia')) {
+    if (lower.includes(name) || lower.includes('ninoy aquino') || lower.includes('naia')) {
       return { lat: airport.lat, lng: airport.lng };
     }
   }

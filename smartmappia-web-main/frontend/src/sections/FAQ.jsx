@@ -11,12 +11,12 @@ const faqs = [
   {
     question: "Is the airport transfer rate fixed?",
     answer:
-      "Yes, our rates are fully transparent. Whether you're arriving or departing, prices range from 80 to 100 SR depending on the terminal, with no hidden charges, ever.",
+      "Yes, our rates are fully transparent. Whether you're arriving or departing, you see the full price, fees and VAT included, before you confirm your booking.",
   },
   {
     question: "Which areas in Metro Manila do you cover?",
     answer:
-      "We're currently active in Malaz, Sulamania, Olaya, and Batha, and constantly expanding to serve more areas soon.",
+      "We're currently active in Makati, Taguig, Quezon City, and Manila, and constantly expanding to serve more areas soon.",
   },
   {
     question: "Can I track my order in real-time?",

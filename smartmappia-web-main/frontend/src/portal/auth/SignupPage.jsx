@@ -34,6 +34,7 @@ import { COMPANY } from '../../config/company';
 import { isMobileAppView } from '../lib/platformView';
 import MobileSignUpScreen from './mobile/screens/SignUpScreen';
 import MobileConfirmationSentScreen from './mobile/screens/ConfirmationSentScreen';
+import ThemeToggle from '../components/ThemeToggle';
 
 const STEPS = ['Account type', 'Personal info', 'Create login'];
 
@@ -626,6 +627,7 @@ export default function SignupPage() {
   if (confirmSent) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-brand-light px-5">
+        <ThemeToggle className="fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 z-50" />
         <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
           <div className="absolute -top-20 -right-20 w-[280px] h-[280px] rounded-full bg-brand-orange/10 blur-[80px]" />
         </div>
@@ -650,6 +652,7 @@ export default function SignupPage() {
   
   return (
     <div className="min-h-screen flex bg-brand-light">
+      <ThemeToggle className="fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 z-50" />
       <div className="hidden lg:flex lg:w-[44%] xl:w-[42%] relative overflow-hidden bg-brand-warm">
         <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
           <div className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full bg-brand-orange/15 blur-[100px]" />
@@ -833,7 +836,7 @@ export default function SignupPage() {
                           className={`${inputClass} ${showStepErrors && getNameError(firstName, 'First name') ? 'border-red-300 ring-2 ring-red-100' : ''}`}
                           value={firstName}
                           onChange={(e) => setFirstName(sanitizeName(e.target.value))}
-                          placeholder="Ahmed"
+                          placeholder="Juan"
                           autoComplete="given-name"
                           maxLength={MAX_NAME_LENGTH}
                         />
@@ -843,7 +846,7 @@ export default function SignupPage() {
                           className={`${inputClass} ${showStepErrors && getNameError(lastName, 'Last name') ? 'border-red-300 ring-2 ring-red-100' : ''}`}
                           value={lastName}
                           onChange={(e) => setLastName(sanitizeName(e.target.value))}
-                          placeholder="Al-Rashid"
+                          placeholder="Dela Cruz"
                           autoComplete="family-name"
                           maxLength={MAX_NAME_LENGTH}
                         />
